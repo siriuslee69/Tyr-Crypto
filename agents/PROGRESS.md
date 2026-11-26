@@ -21,6 +21,16 @@ key are refused with a reason; and the REAL staging chain of acme-staging-v02.ap
 the leaf's life (it fails for another host, after the leaf ended, with a link missing, and with no anchor).
 `test_certificate_codecs` 16, `test_classical_asymmetric_boundaries` 4, and Bifrost's `test_tls13_webpki` 21 and
 `test_tls13_foundation` 16 still pass. Registered in `run_desktop_tests_parallel.nim` (group "classical").
+
+### A request for a certificate (same day)
+
+`certs/der_write` (the writing half of der.nim: lengths, INTEGER, OID, SEQUENCE/SET, BIT/OCTET STRING, UTF8,
+context tags), `certs/pem_write`, `certs/csr` (`buildCsrP256`: a PKCS#10 request for 1 to 100 plain host
+names, P-256, ecdsa-with-SHA256, names in subjectAltName) and `certs/ec_private_key` (`p256RandomScalar`,
+SEC 1 `EC PRIVATE KEY` as DER and PEM). `evaluation/tests/test_csr.nim`, 10 tests: known encodings and every OID of
+oid.nim read back by Tyr's reader; the request's signature verified with `ecdsaVerifyP256`; and OpenSSL as the
+judge: `openssl req -verify -text` says "verify OK" and lists the three names, `openssl ec -check` says
+"EC Key valid" and shows the same public key. Wildcards are refused (they need another proof of ownership).
 NOT run: the whole `nimble test` of Tyr; the speed of a P-384 verification (variable-time bigint; a chain of
 three is checked in well under a second here).
 
