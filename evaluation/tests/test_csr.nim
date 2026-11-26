@@ -197,3 +197,36 @@ suite "certificate request":
       b: BigInt = p256RandomScalar()
     check not bigIsZero(a) and bigCmp(a, p256N) < 0
     check bigCmp(a, b) != 0
+
+suite "reading an EC private key back":
+  # {.testKind: tkUnit, covers: "parseEcPrivateKeyPem|parseEcPrivateKeySec1".}
+  test "what encodeEcPrivateKeyPem writes is read back to the same scalar":
+    var
+      d: BigInt = p256RandomScalar()
+      r: tuple[ok: bool, d: BigInt, err: string] = parseEcPrivateKeyPem(encodeEcPrivateKeyPem(d))
+    check r.ok
+    check bigCmp(r.d, d) == 0
+    check parseEcPrivateKeySec1(encodeEcPrivateKeySec1(d)).scalar.len == 32
+
+  # {.testKind: tkEdgeCase, covers: "parseEcPrivateKeyPem".}
+  test "damaged, empty, foreign and out-of-range keys are refused with a reason":
+    var
+      good: string = encodeEcPrivateKeyPem(p256RandomScalar())
+      zero: seq[byte] = encodeEcPrivateKeySec1(bigFromBytesBe(@[byte 1]))
+      big: seq[byte] = derSequence([derSmallInteger(1),
+        derOctetString(bigToBytesBe(p256N, p256FieldBytes))])
+      p384: seq[byte] = derSequence([derSmallInteger(1), derOctetString(newSeq[byte](48))])
+    check not parseEcPrivateKeyPem("").ok
+    check not parseEcPrivateKeyPem("garbage").ok
+    check not parseEcPrivateKeyPem(good.replace("EC PRIVATE KEY", "PRIVATE KEY")).ok
+    check not parseEcPrivateKeyPem(good[0 ..< good.len div 2]).ok
+    check not parseEcPrivateKeyPem(encodePemBlock("EC PRIVATE KEY", big)).ok          # d = n
+    check not parseEcPrivateKeyPem(encodePemBlock("EC PRIVATE KEY", p384)).ok         # 48 bytes: not P-256
+    check not parseEcPrivateKeyPem(encodePemBlock("EC PRIVATE KEY", derSequence([
+      derSmallInteger(1), derOctetString(newSeq[byte](32))]))).ok                     # d = 0
+    check not parseEcPrivateKeySec1(@[byte 0x30, 0x03, 0x02, 0x01, 0x01]).ok          # one field
+    check not parseEcPrivateKeySec1(@[]).ok
+    check parseEcPrivateKeyPem(encodePemBlock("EC PRIVATE KEY", zero)).ok             # d = 1 is allowed
+    # every cut of a good key either reads or says why not; none raises
+    for i in 0 ..< good.len:
+      discard parseEcPrivateKeyPem(good[0 ..< i])

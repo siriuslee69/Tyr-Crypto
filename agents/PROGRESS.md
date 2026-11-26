@@ -1,4 +1,14 @@
-Commit Message: ECDSA P-384 verification (secp384r1) and chain checking under P-384 issuers: the chain of Let's Encrypt verifies offline
+Commit Message: EC private key reader (parseEcPrivateKeyPem/Sec1) beside the writer: a saved ACME account key is read back
+
+## 2026-11-26 reading an EC private key back
+
+`certs/ec_private_key`: `parseEcPrivateKeySec1` (the shape reader that lived privately in Bifrost's
+`server_config_pem`, moved DOWN so there is one) and `parseEcPrivateKeyPem` (the text of an `EC PRIVATE KEY` file
+-> the P-256 scalar; refuses a scalar that is not 32 bytes or not in 1 .. n-1). Why: the native certificate
+client in Bifrost keeps its account key in a file and must read it on the next run.
+Checked as run: `test_csr.nim` 12 tests (2 new: round trip; empty, garbage, wrong label, cut at every length,
+d = n, d = 0, a 48-byte key, one-field DER: refused, none raises). Bifrost's server_pem, identities and
+socket_server suites stay green with the moved reader.
 
 ## 2026-11-26 ECDSA P-384 verification
 
