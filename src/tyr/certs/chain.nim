@@ -17,6 +17,7 @@ import runePragmas
 import ./[oid, x509, verify]
 import ./rsa
 import ../signatures/ecdsa_p256
+import ../signatures/ecdsa_p384
 import ../hashes/sha512
 import ../hashes/sha256
 import ../signatures/ed25519
@@ -86,6 +87,8 @@ proc verifySignatureWithIssuer*(subject, issuer: X509Certificate): tuple[
   var
     rsaKey: RsaPublicKeyResult = default(RsaPublicKeyResult)
     ecKey: P256PublicKeyResult = default(P256PublicKeyResult)
+    ec384: P384PublicKeyResult = default(P384PublicKeyResult)
+    verified: bool = false
     hash: tuple[ok: bool, hash: RsaHash] = default(tuple[ok: bool, hash: RsaHash])
     digest: tuple[ok: bool, digest: seq[byte]] = default(
       tuple[ok: bool, digest: seq[byte]])
@@ -122,14 +125,25 @@ proc verifySignatureWithIssuer*(subject, issuer: X509Certificate): tuple[
     if not digest.ok:
       return (ok: false, err: "EC issuer cannot sign " &
         subject.signatureAlgorithm)
-    ecKey = parseP256Spki(issuer.publicKeySpki)
-    if not ecKey.ok:
-      return (ok: false, err: "issuer EC key is unusable: " & ecKey.err)
     parsedSig = parseEcdsaSignatureDer(subject.signature)
     if not parsedSig.ok:
       return (ok: false, err: "ECDSA signature encoding is invalid: " &
         parsedSig.err)
-    if not ecdsaVerifyP256WithDigest(ecKey.point, digest.digest, parsedSig.sig):
+    # The issuer's curve decides the verifier: P-256 (a leaf's usual key and
+    # many intermediates), else P-384 (the keys of Let's Encrypt's
+    # intermediates and roots, and of 35 of the roots in a system store).
+    ecKey = parseP256Spki(issuer.publicKeySpki)
+    if ecKey.ok:
+      verified = ecdsaVerifyP256WithDigest(ecKey.point, digest.digest,
+        parsedSig.sig)
+    else:
+      ec384 = parseP384Spki(issuer.publicKeySpki)
+      if not ec384.ok:
+        return (ok: false, err: "issuer EC key is unusable: " & ecKey.err &
+          " / " & ec384.err)
+      verified = ecdsaVerifyP384WithDigest(ec384.point, digest.digest,
+        parsedSig.sig)
+    if not verified:
       return (ok: false, err: "ECDSA certificate signature is invalid")
     result = (ok: true, err: "")
   else:

@@ -1,4 +1,28 @@
-Commit Message: CPU stress: scalar + simd programs, 3 load rounds, checked answers, static stick build
+Commit Message: ECDSA P-384 verification (secp384r1) and chain checking under P-384 issuers: the chain of Let's Encrypt verifies offline
+
+## 2026-11-26 ECDSA P-384 verification
+
+Why: the native certificate client planned in Torii/Bifrost (agents/TODO.md of Torii, "native certificate
+client") must check the certificate chain of Let's Encrypt's ACME servers. Read from the live servers on
+2026-11-26: both are served with an all-ECDSA chain: leaf P-256 (signed ecdsa-with-SHA384) under YE1/YE2
+(P-384) under Root YE (P-384) under ISRG Root X2 (P-384). Tyr could do P-256 only, so every hop above the leaf
+was refused. 35 of the 118 roots of a system trust store are P-384 as well.
+
+What: `signatures/ecdsa_p384` (verification only: constants from `openssl ecparam -name secp384r1
+-param_enc explicit -text`, point formulas as in ecdsa_p256, `parseP384Spki`, `ecdsaVerifyP384[WithDigest]`);
+`certs/chain.nim` verifies with P-384 when the issuer's key is not P-256. No signing, no key agreement: a secret
+scalar must not meet the variable-time bigint (the P-256 module says the same about its own signing).
+
+Checked as run: `evaluation/tests/test_ecdsa_p384.nim` 6 tests: G on the curve and n*G = infinity; signatures made
+by `openssl dgst -sha384 -sign` (and -sha256, under a P-384 key) verify, a changed message or signature does
+not; r/s of zero or not below n, an off-curve point and infinity are refused; a key of another curve and a cut
+key are refused with a reason; and the REAL staging chain of acme-staging-v02.api.letsencrypt.org (served
+2026-11-26) verifies hop by hop and as a whole against ISRG Root X2 alone, for its host name, at a time inside
+the leaf's life (it fails for another host, after the leaf ended, with a link missing, and with no anchor).
+`test_certificate_codecs` 16, `test_classical_asymmetric_boundaries` 4, and Bifrost's `test_tls13_webpki` 21 and
+`test_tls13_foundation` 16 still pass. Registered in `run_desktop_tests_parallel.nim` (group "classical").
+NOT run: the whole `nimble test` of Tyr; the speed of a P-384 verification (variable-time bigint; a chain of
+three is checked in well under a second here).
 
 - Stable high-level crypto wrapper API with predictable inputs/outputs.
 - Pure Nim implementations for common primitives (XChaCha20, BLAKE3, etc.).

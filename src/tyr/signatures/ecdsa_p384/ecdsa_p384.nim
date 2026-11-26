@@ -1,0 +1,349 @@
+## ---------------------------------------------------------------------
+## ECDSA P-384 <- NIST secp384r1 signature VERIFICATION over the Tyr bignum
+## ---------------------------------------------------------------------
+##
+## Supplies what reading today's web needs: Let's Encrypt's certificate chain
+## is all ECDSA, with P-384 keys in its intermediates and roots (YE1, YE2,
+## Root YE, ISRG Root X2), and 35 of the 118 roots in a system trust store
+## are P-384. Verification of a signature made under such a key is what a
+## chain check does at every step.
+##
+## Only PUBLIC operations live here (verification and point decoding), so
+## the variable-time bigint is fine. Signing and key agreement are not
+## offered: nothing in Torii or Bifrost signs with a P-384 key, and a secret
+## scalar must not meet this arithmetic until a fixed-width backend exists.
+##
+## It is written beside `ecdsa_p256`, with its own constants and its own
+## routines, on purpose (Tyr keeps algorithms apart; sharing comes last).
+## The curve has a = -3 as well, so the point formulas are the same ones.
+
+import runePragmas
+import ../../helpers/bigint
+import ../../hashes/sha512
+import ../../certs/der
+import ../../certs/oid
+import ../../certs/pem
+import ../ecdsa_p256
+
+type
+  P384Point* {.role: {truthState}.} = object
+    x*: BigInt
+    y*: BigInt
+    z*: BigInt   # Jacobian; z == 0 marks the point at infinity
+
+  P384AffinePoint* {.role: {truthState}.} = object
+    x*: BigInt
+    y*: BigInt
+    infinity*: bool
+
+  P384PublicKeyResult* {.role: {truthBuilder}.} = object
+    ok*: bool
+    point*: P384AffinePoint
+    err*: string
+
+## SEC 2 v2, secp384r1. Checked 2026-11-26 against `openssl ecparam -name
+## secp384r1 -param_enc explicit -text`: p, n, b and G below are what OpenSSL
+## prints, and a = p - 3.
+const
+  p384FieldBytes* = 48
+  p384PHex = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff"
+  p384NHex = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973"
+  p384BHex = "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef"  # otter:allow
+  p384GxHex = "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7"  # otter:allow
+  p384GyHex = "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f"  # otter:allow
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `hexToBig`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc hexToBig(s: string): BigInt {.role: {parser}.} =
+  ## s: even-length lowercase hex constant from this module.
+  var
+    b: seq[byte] = newSeq[byte](s.len div 2)
+    i, hi, lo: int = 0
+  proc nib(c: char): int =
+    if c >= '0' and c <= '9': int(c) - int('0')
+    elif c >= 'a' and c <= 'f': int(c) - int('a') + 10
+    else: 0
+  while i < b.len:
+    hi = nib(s[i * 2])
+    lo = nib(s[i * 2 + 1])
+    b[i] = byte(hi * 16 + lo)
+    i = i + 1
+  result = bigFromBytesBe(b)
+
+# `const`, not `let`: static storage keeps every verification GC-safe, so a
+# threaded server may call it (the same reason as in ecdsa_p256).
+const
+  p384P* = hexToBig(p384PHex)   ## field prime
+  p384N* = hexToBig(p384NHex)   ## group order
+  p384B* = hexToBig(p384BHex)   ## curve b coefficient
+  p384Gx* = hexToBig(p384GxHex)
+  p384Gy* = hexToBig(p384GyHex)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `fMul`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc fMul(a, b: BigInt): BigInt {.role: {math}.} =
+  ## a/b: field elements reduced mod p.
+  result = bigMod(bigMul(a, b), p384P)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `fAdd`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc fAdd(a, b: BigInt): BigInt {.role: {math}.} =
+  ## a/b: field elements reduced mod p.
+  result = bigModAdd(a, b, p384P)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `fSub`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc fSub(a, b: BigInt): BigInt {.role: {math}.} =
+  ## a/b: field elements reduced mod p.
+  result = bigModSub(a, b, p384P)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `fSqr`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc fSqr(a: BigInt): BigInt {.role: {math}.} =
+  ## a: field element reduced mod p.
+  result = fMul(a, a)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `fInv`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc fInv(a: BigInt): BigInt {.role: {math}.} =
+  ## a: non-zero field element. Inverts by Fermat exponentiation: a^(p-2).
+  result = bigModExp(a, bigSub(p384P, bigFromUint32(2'u32)), p384P).value
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `p384Infinity`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc p384Infinity*(): P384Point {.role: {helper}.} =
+  ## Return the Jacobian point at infinity.
+  result.x = bigFromUint32(1'u32)
+  result.y = bigFromUint32(1'u32)
+  result.z = bigZero()
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `isInfinity`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc isInfinity*(P: P384Point): bool {.role: {helper}.} =
+  ## P: Jacobian point to test.
+  result = bigIsZero(P.z)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `p384Generator`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc p384Generator*(): P384Point {.role: {helper}.} =
+  ## Return the standard base point in Jacobian coordinates.
+  result.x = p384Gx
+  result.y = p384Gy
+  result.z = bigFromUint32(1'u32)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `fromAffine`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc fromAffine(A: P384AffinePoint): P384Point {.role: {helper}.} =
+  ## A: affine point to lift into Jacobian coordinates.
+  if A.infinity:
+    return p384Infinity()
+  result.x = A.x
+  result.y = A.y
+  result.z = bigFromUint32(1'u32)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `toAffine`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc toAffine*(P: P384Point): P384AffinePoint {.role: {math}.} =
+  ## P: Jacobian point to normalize.
+  var zInv, zInv2: BigInt = default(BigInt)
+  if isInfinity(P):
+    result.infinity = true
+    result.x = bigZero()
+    result.y = bigZero()
+    return
+  zInv = fInv(P.z)
+  zInv2 = fSqr(zInv)
+  result.x = fMul(P.x, zInv2)
+  result.y = fMul(P.y, fMul(zInv2, zInv))
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `pointDouble`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc pointDouble*(P: P384Point): P384Point {.role: {math}.} =
+  ## P: Jacobian point to double, using the a = -3 formulas.
+  var delta, gamma, beta, alpha, t: BigInt = default(BigInt)
+  if isInfinity(P) or bigIsZero(P.y):
+    return p384Infinity()
+  delta = fSqr(P.z)
+  gamma = fSqr(P.y)
+  beta = fMul(P.x, gamma)
+  alpha = fMul(bigFromUint32(3'u32), fMul(fSub(P.x, delta), fAdd(P.x, delta)))
+  result.x = fSub(fSqr(alpha), fMul(bigFromUint32(8'u32), beta))
+  t = fSub(fSqr(fAdd(P.y, P.z)), gamma)
+  result.z = fSub(t, delta)
+  result.y = fSub(
+    fMul(alpha, fSub(fMul(bigFromUint32(4'u32), beta), result.x)),
+    fMul(bigFromUint32(8'u32), fSqr(gamma)))
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `pointAdd`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc pointAdd*(P, Q: P384Point): P384Point {.role: {math}.} =
+  ## P/Q: Jacobian points to add; handles the doubling and infinity cases.
+  var
+    z1z1, z2z2, u1, u2, s1, s2, h, r, i, j, v, t: BigInt = default(BigInt)
+  if isInfinity(P):
+    return Q
+  if isInfinity(Q):
+    return P
+  z1z1 = fSqr(P.z)
+  z2z2 = fSqr(Q.z)
+  u1 = fMul(P.x, z2z2)
+  u2 = fMul(Q.x, z1z1)
+  s1 = fMul(P.y, fMul(Q.z, z2z2))
+  s2 = fMul(Q.y, fMul(P.z, z1z1))
+  h = fSub(u2, u1)
+  r = fSub(s2, s1)
+  if bigIsZero(h):
+    if bigIsZero(r):
+      return pointDouble(P)
+    return p384Infinity()
+  r = fAdd(r, r)
+  t = fAdd(h, h)
+  i = fSqr(t)
+  j = fMul(h, i)
+  v = fMul(u1, i)
+  result.x = fSub(fSub(fSqr(r), j), fAdd(v, v))
+  result.y = fSub(fMul(r, fSub(v, result.x)), fMul(fAdd(s1, s1), j))
+  t = fSub(fSqr(fAdd(P.z, Q.z)), z1z1)
+  result.z = fMul(fSub(t, z2z2), h)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `scalarMulPublic`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc scalarMulPublic*(k: BigInt, P: P384Point): P384Point {.role: {math}.} =
+  ## k/P: public scalar and point; plain double-and-add is safe here.
+  var i: int = bigBitLen(k) - 1
+  result = p384Infinity()
+  while i >= 0:
+    result = pointDouble(result)
+    if bigTestBit(k, i):
+      result = pointAdd(result, P)
+    i = i - 1
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `isOnCurve`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc isOnCurve*(A: P384AffinePoint): bool {.role: {math}.} =
+  ## A: candidate affine point checked against y^2 = x^3 - 3x + b.
+  var lhs, rhs: BigInt = default(BigInt)
+  if A.infinity:
+    return false
+  if bigCmp(A.x, p384P) >= 0 or bigCmp(A.y, p384P) >= 0:
+    return false
+  lhs = fSqr(A.y)
+  rhs = fAdd(fSub(fMul(fSqr(A.x), A.x), fMul(bigFromUint32(3'u32), A.x)), p384B)
+  result = bigCmp(lhs, rhs) == 0
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `decodeUncompressedPoint384`; pitfall: reject malformed or non-canonical input before indexed access.
+proc decodeUncompressedPoint384*(A: openArray[byte]): P384PublicKeyResult {.
+    role: {parser}.} =
+  ## A: SEC 1 uncompressed point, validated against the curve equation.
+  if A.len != 1 + 2 * p384FieldBytes:
+    result.err = "P-384 point must be 97 uncompressed bytes"
+    return
+  if A[0] != 0x04'u8:
+    result.err = "only uncompressed P-384 points are accepted"
+    return
+  result.point.x = bigFromBytesBe(A[1 .. p384FieldBytes])
+  result.point.y = bigFromBytesBe(A[1 + p384FieldBytes .. 2 * p384FieldBytes])
+  if not isOnCurve(result.point):
+    result.err = "P-384 point is not on the curve"
+    return
+  result.ok = true
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `parseP384Spki`; pitfall: reject malformed or non-canonical input before indexed access.
+proc parseP384Spki*(A: openArray[byte]): P384PublicKeyResult {.
+    role: {truthBuilder}.} =
+  ## A: DER SubjectPublicKeyInfo carrying an `id-ecPublicKey` secp384r1 key.
+  var
+    R: DerReadResult = default(DerReadResult)
+    C, alg: tuple[ok: bool, children: seq[DerElement], err: string] = default(tuple[ok: bool, children: seq[DerElement], err: string])
+    O, curve: tuple[ok: bool, value, err: string] = default(tuple[ok: bool, value, err: string])
+    shape: string = ""
+  R = readDerElement(A, 0)
+  if not R.ok:
+    result.err = R.err
+    return
+  if R.element.endOffset != A.len:
+    result.err = "SubjectPublicKeyInfo has trailing bytes"
+    return
+  shape = requireDerShape(R.element, dcUniversal, derTagSequence, true)
+  if shape.len > 0:
+    result.err = shape
+    return
+  C = readDerChildren(A, R.element)
+  if not C.ok:
+    result.err = C.err
+    return
+  if C.children.len != 2:
+    result.err = "SubjectPublicKeyInfo must have two fields"
+    return
+  alg = readDerChildren(A, C.children[0])
+  if not alg.ok:
+    result.err = alg.err
+    return
+  if alg.children.len != 2:
+    result.err = "EC AlgorithmIdentifier needs an explicit named curve"
+    return
+  O = decodeDerOid(A, alg.children[0])
+  if not O.ok:
+    result.err = O.err
+    return
+  if O.value != oidEcPublicKey:
+    result.err = "public-key algorithm is not id-ecPublicKey"
+    return
+  curve = decodeDerOid(A, alg.children[1])
+  if not curve.ok:
+    result.err = curve.err
+    return
+  if curve.value != oidSecp384r1:
+    result.err = "only the secp384r1 named curve is supported"
+    return
+  shape = requireDerShape(C.children[1], dcUniversal, derTagBitString, false)
+  if shape.len > 0:
+    result.err = shape
+    return
+  if C.children[1].contentLen < 1 or A[C.children[1].contentStart] != 0'u8:
+    result.err = "EC public key BIT STRING must be octet aligned"
+    return
+  result = decodeUncompressedPoint384(
+    A[C.children[1].contentStart + 1 ..< C.children[1].endOffset])
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `parseP384PublicKeyPem`; pitfall: reject malformed or non-canonical input before indexed access.
+proc parseP384PublicKeyPem*(s: string): P384PublicKeyResult {.
+    role: {orchestrator}.} =
+  ## s: PEM text holding a `PUBLIC KEY` SPKI block.
+  var P = readPemBlock(s, "PUBLIC KEY")
+  if not P.ok:
+    result.err = P.err
+    return
+  result = parseP384Spki(P.pemBlock.der)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `bitsToInt`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc bitsToInt(digest: openArray[byte]): BigInt {.role: {math}.} =
+  ## digest: hash converted to an integer per SEC 1 section 4.1.3.
+  ## A hash wider than the 384-bit group order (SHA-512) is truncated to its
+  ## leftmost 384 bits; SHA-256 and SHA-384 are used whole.
+  result = bigFromBytesBe(digest)
+  if digest.len * 8 > 384:
+    result = bigShrBitsPublic(result, digest.len * 8 - 384)
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `ecdsaVerifyP384WithDigest`; pitfall: fail closed and preserve canonical, constant-time comparison where secrets are involved.
+proc ecdsaVerifyP384WithDigest*(pub: P384AffinePoint, digest: openArray[byte],
+    sig: EcdsaSignature): bool {.role: {math}.} =
+  ## pub/digest/sig: public key, pre-computed message hash, and signature.
+  ## The hash of a certificate signature is chosen by the certificate
+  ## (ecdsa-with-SHA384 for Let's Encrypt), so the caller hashes.
+  var
+    e, w, u1, u2: BigInt = default(BigInt)
+    R: P384Point = default(P384Point)
+    A: P384AffinePoint = default(P384AffinePoint)
+    inv: tuple[ok: bool, value: BigInt] = default(tuple[ok: bool, value: BigInt])
+  if pub.infinity or not isOnCurve(pub):
+    return false
+  if bigIsZero(sig.r) or bigIsZero(sig.s):
+    return false
+  if bigCmp(sig.r, p384N) >= 0 or bigCmp(sig.s, p384N) >= 0:
+    return false
+  e = bigMod(bitsToInt(digest), p384N)
+  inv = bigModInv(sig.s, p384N)
+  if not inv.ok:
+    return false
+  w = inv.value
+  u1 = bigMod(bigMul(e, w), p384N)
+  u2 = bigMod(bigMul(sig.r, w), p384N)
+  R = pointAdd(scalarMulPublic(u1, p384Generator()),
+    scalarMulPublic(u2, fromAffine(pub)))
+  if isInfinity(R):
+    return false
+  A = toAffine(R)
+  result = bigCmp(bigMod(A.x, p384N), sig.r) == 0
+
+## Reference: [FIPS-186-5] section 6 and appendix D.1.2, ECDSA over P-384; curve arithmetic and verification for `ecdsaVerifyP384`; pitfall: fail closed and preserve canonical, constant-time comparison where secrets are involved.
+proc ecdsaVerifyP384*(pub: P384AffinePoint, msg: openArray[byte],
+    sig: EcdsaSignature): bool {.role: {math}.} =
+  ## pub/msg/sig: public key, signed message, and candidate signature.
+  ## The ordinary pairing for this curve: hash the message with SHA-384.
+  result = ecdsaVerifyP384WithDigest(pub, sha384Hash(msg), sig)

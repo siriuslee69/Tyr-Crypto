@@ -1,4 +1,4 @@
-# Tyr-Crypto
+# Tyr-Crypto Certificate crypto is pure Nim too (X.509 chains; ECDSA P-256 and P-384 verification, RSA, Ed25519): the chain of Let's Encrypt is verified offline in `evaluation/tests/test_ecdsa_p384.nim`.
 
 Experimental Nim crypto toolkit. Pure-Nim implementations for post-quantum KEMs, signatures, symmetric primitives, and key agreement, plus optional native backend paths through libsodium, liboqs, and OpenSSL.
 
