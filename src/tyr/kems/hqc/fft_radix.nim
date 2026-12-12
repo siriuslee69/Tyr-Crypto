@@ -53,7 +53,7 @@ type
   FftHalfBuf* = array[fftSmall, uint16]
 
 proc radix*(f0, f1: var openArray[uint16], f: openArray[uint16], mF: int)
-  {.role: {math}, raises: [].}
+  {.role: {math}, gcsafe, raises: [].}
 
 ## Reference: [HQC-20250822] additive FFT basis; basis construction for `computeFftBetas`; pitfall: the element 1 is deliberately left out of the basis.
 proc computeFftBetas*(betas: var openArray[uint16]) {.role: {math}, raises: [].} =
@@ -129,7 +129,7 @@ proc radixBig(f0, f1: var openArray[uint16], f: openArray[uint16],
 
 ## Reference: [HQC-20250822] additive FFT radix conversion; split for `radix`; pitfall: these unrolled cases are exact identities, so a single changed index silently corrupts the decode.
 proc radix*(f0, f1: var openArray[uint16], f: openArray[uint16], mF: int)
-    {.role: {math}, raises: [].} =
+    {.role: {math}, gcsafe, raises: [].} =
   ## f0/f1/f/mF: the two halves, the input of 2^mF coefficients, and mF.
   ## Rewrite f(x) as f0(x^2 + x) + x * f1(x^2 + x). The small sizes are
   ## written out because the general routine would only rediscover them.

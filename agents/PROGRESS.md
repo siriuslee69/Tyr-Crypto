@@ -1,4 +1,13 @@
-Commit Message: EC private key reader (parseEcPrivateKeyPem/Sec1) beside the writer: a saved ACME account key is read back
+Commit Message: Declare the recursive HQC radix conversion GC safe
+
+## 2026-12-12 Plan
+
+Declare the recursive HQC radix conversion GC safe. Check the affected tests and Otter reports.
+
+The compiler verified the recursive effect without casts. test_hqc and
+test_hqc_kat_full passed all three parameter sets. Bifrost’s client now
+compiles and the ten-second soak finished cleanly.
+
 
 ## 2026-11-26 reading an EC private key back
 
