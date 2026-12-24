@@ -2,7 +2,8 @@
 ## Poly1305 <- scalar one-time authenticator over LE message
 ## ---------------------------------------------------------
 
-import ../../helpers/secure_memory
+import ../../helpers/[secure_memory, wide_mul]
+import ./poly1305_wide
 
 const
   poly1305KeyBytes* = 32

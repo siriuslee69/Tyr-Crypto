@@ -20,26 +20,19 @@
 ## Why 19 turns up everywhere: 2^255 = p + 19, so modulo p a piece that lands
 ## at 2^255 is worth 19 at the bottom.
 ##
-## Multiplying two 64-bit numbers gives 128 bits:
-##
-##   machine               how                                   speed
-##   ────────────────────  ────────────────────────────────────  ─────────
-##   64-bit, GCC / clang   `unsigned __int128`, one instruction   1
-##   anything else, and    four 32 x 32 bit multiplications       about 1/4
-##   while compiling
+## Multiplying two pieces gives up to 128 bits: `addMul` in wide_mul.nim.
 ##
 ## Nothing here branches on a value or uses one as an index, so all of it may
 ## be used on secrets. (`feIsZero` and `feIsNegative` give a bool: what the
 ## caller does with it is the caller's business.)
 
 import ./secure_memory
+import ./wide_mul
+export wide_mul
 
 const
   feMask* = 0x7ffffffffffff'u64
     ## the lowest 51 bits
-  hasWideMul = (defined(gcc) or defined(clang) or defined(llvm_gcc)) and
-    sizeof(int) == 8 and not defined(js) and not defined(wasm32) and
-    not defined(emscripten)
 
 type
   Field25519* = array[5, uint64]
@@ -53,68 +46,6 @@ proc wipePod*[T](v: var T) {.inline.} =
     discard
   else:
     secureClearPod(v)
-
-proc load64Le*(A: openArray[byte], o: int): uint64 {.inline.} =
-  ## A/o: eight bytes at `o`, the lowest one first.
-  result = uint64(A[o]) or (uint64(A[o + 1]) shl 8) or
-    (uint64(A[o + 2]) shl 16) or (uint64(A[o + 3]) shl 24) or
-    (uint64(A[o + 4]) shl 32) or (uint64(A[o + 5]) shl 40) or
-    (uint64(A[o + 6]) shl 48) or (uint64(A[o + 7]) shl 56)
-
-proc store64Le*(A: var openArray[byte], o: int, v: uint64) {.inline.} =
-  ## A/o/v: writes `v` as eight bytes at `o`, the lowest one first.
-  A[o] = byte(v and 0xff'u64)
-  A[o + 1] = byte((v shr 8) and 0xff'u64)
-  A[o + 2] = byte((v shr 16) and 0xff'u64)
-  A[o + 3] = byte((v shr 24) and 0xff'u64)
-  A[o + 4] = byte((v shr 32) and 0xff'u64)
-  A[o + 5] = byte((v shr 40) and 0xff'u64)
-  A[o + 6] = byte((v shr 48) and 0xff'u64)
-  A[o + 7] = byte((v shr 56) and 0xff'u64)
-
-## ╭⟢ 64 x 64 -> 128 bits
-
-proc add64To128*(lo, hi: var uint64, v: uint64) {.inline.} =
-  ## lo/hi/v: adds `v` to the 128-bit number (hi, lo).
-  lo = lo + v
-  hi = hi + uint64(lo < v)
-
-proc addMulSplit(lo, hi: var uint64, a, b: uint64) {.inline.} =
-  ## lo/hi/a/b: (hi, lo) += a * b, out of four 32-bit halves.
-  var
-    a0: uint64 = a and 0xffff_ffff'u64
-    a1: uint64 = a shr 32
-    b0: uint64 = b and 0xffff_ffff'u64
-    b1: uint64 = b shr 32
-    p00: uint64 = a0 * b0
-    p01: uint64 = a0 * b1
-    p10: uint64 = a1 * b0
-    middle: uint64 = (p00 shr 32) + (p01 and 0xffff_ffff'u64) +
-      (p10 and 0xffff_ffff'u64)
-  add64To128(lo, hi, (p00 and 0xffff_ffff'u64) or (middle shl 32))
-  hi = hi + a1 * b1 + (p01 shr 32) + (p10 shr 32) + (middle shr 32)
-
-when hasWideMul:
-  proc addMulWide(lo, hi: var uint64, a, b: uint64) {.inline.} =
-    ## lo/hi/a/b: (hi, lo) += a * b, with the processor's own wide product.
-    var
-      l: uint64 = lo
-      h: uint64 = hi
-    {.emit: ["{ unsigned __int128 tyrP = (((unsigned __int128)", h,
-      ") << 64 | ", l, ") + (unsigned __int128)", a, " * ", b, "; ",
-      l, " = (NU64)tyrP; ", h, " = (NU64)(tyrP >> 64); }"].}
-    lo = l
-    hi = h
-
-proc addMul*(lo, hi: var uint64, a, b: uint64) {.inline.} =
-  ## lo/hi/a/b: (hi, lo) += a * b. The sum must stay under 2^128.
-  when nimvm:
-    addMulSplit(lo, hi, a, b)
-  else:
-    when hasWideMul:
-      addMulWide(lo, hi, a, b)
-    else:
-      addMulSplit(lo, hi, a, b)
 
 ## ╭⟢ adding, choosing
 

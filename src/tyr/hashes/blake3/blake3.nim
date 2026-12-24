@@ -340,6 +340,28 @@ proc initBlake3Hasher*(): Blake3Hasher =
   ## `finalBlake3`.
   result = initBlake3HasherFor(iv, 0'u32)
 
+proc takeWideRest(s: var Blake3Hasher, bs: openArray[byte], o: int): int =
+  ## bs/o: less than eight chunks are left. From two whole ones on it is still
+  ## faster to work on eight at once and to drop the answers of the empty lanes:
+  ##
+  ##   lanes   | chunk 0 | chunk 1 | chunk 2 | zeros | zeros | zeros | zeros | zeros |
+  ##   answers     kept      kept      kept     dropped ...
+  var
+    R: ChunkAnswers = default(ChunkAnswers)
+    whole: int = (bs.len - o - 1) div chunkLen
+    B {.noinit.}: array[wideInputBytes, byte]
+  if whole < 2 or not wideChunksReady():
+    return
+  copyMem(addr B[0], unsafeAddr bs[o], whole * chunkLen)
+  zeroMem(addr B[whole * chunkLen], B.len - whole * chunkLen)
+  if wideChunkAnswers(B, s.key, s.chunkIndex, s.baseFlags, flagChunkStart,
+      flagChunkEnd, R):
+    for i in 0 ..< whole:
+      s.keepAnswer(R[i])
+    result = whole * chunkLen
+  secureClearBytes(B.toOpenArray(0, whole * chunkLen - 1))
+  secureClearPod(R)
+
 proc takeWide(s: var Blake3Hasher, bs: openArray[byte], o: int): int =
   ## bs/o: input that starts a new chunk. Hands back how many bytes were taken, eight
   ## chunks at a time; 0 where the CPU cannot. One byte at least stays for later.
@@ -351,6 +373,7 @@ proc takeWide(s: var Blake3Hasher, bs: openArray[byte], o: int): int =
     for cv in R:
       s.keepAnswer(cv)
     result = result + wideInputBytes
+  result = result + s.takeWideRest(bs, o + result)
   secureClearPod(R)
 
 proc updateBlake3*(s: var Blake3Hasher, bs: openArray[byte]) =
@@ -425,12 +448,35 @@ proc blake3HashFile*(p: string, outLen: int = outLenDefault): seq[byte] =
     updateBlake3(s, buf.toOpenArray(0, readLen - 1))
   result = finalBlake3(s, outLen)
 
+proc hashShort(input: openArray[byte], key: Blake3Cv, baseFlags: uint32,
+    dst: var openArray[byte]) =
+  ## input: at most one chunk (1024 bytes), so there is no tree to build and no
+  ## hasher to set up and wipe. Key derivation asks for many of these.
+  var
+    n: Output = Output(inputCv: key, flags: baseFlags or flagChunkStart)
+    o: int = 0
+  while input.len - o > blockLen:
+    n.blockWords = loadBlock(input, o, blockLen)
+    n.blockLen = blockLen.uint32
+    n.inputCv = answerOf(n)
+    n.flags = baseFlags
+    o = o + blockLen
+  n.blockWords = loadBlock(input, o, input.len - o)
+  n.blockLen = uint32(input.len - o)
+  n.flags = n.flags or flagChunkEnd
+  outputBytes(n, dst)
+  secureClearPod(n)
+
 proc hashInternal(input: openArray[byte], key: array[8, uint32], baseFlags: uint32,
     outLen: int): seq[byte] =
   var
     s: Blake3Hasher = default(Blake3Hasher)
   if outLen <= 0:
     raise newException(ValueError, "output length must be positive")
+  if input.len <= chunkLen:
+    result = newSeq[byte](outLen)
+    hashShort(input, key, baseFlags, result)
+    return
   s = initBlake3HasherFor(key, baseFlags)
   updateBlake3(s, input)
   result = finalBlake3(s, outLen)

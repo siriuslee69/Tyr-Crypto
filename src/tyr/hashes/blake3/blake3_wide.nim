@@ -176,3 +176,8 @@ proc wideChunkAnswers*(A: openArray[byte], key: array[8, uint32], counter: uint6
     if cpuHasAvx2 and A.len >= wideInputBytes:
       chunksWide(cast[Part](unsafeAddr A[0]), key, counter, flags, first, last, R)
       result = true
+
+proc wideChunksReady*(): bool {.inline.} =
+  ## True when `wideChunkAnswers` can work on this CPU, asked before input is
+  ## copied together for it.
+  result = cpuHasAvx2

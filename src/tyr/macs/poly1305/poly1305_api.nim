@@ -1,5 +1,5 @@
-proc poly1305Mac*(key, msg: openArray[byte]): Poly1305Tag =
-  ## Compute a detached Poly1305 authenticator for `msg` with a 32-byte one-time key.
+proc macPieces26(key, msg: openArray[byte]): Poly1305Tag =
+  ## key/msg: the way without 128-bit products, five pieces of 26 bits.
   var
     r0: uint64 = 0
     r1: uint64 = 0
@@ -55,9 +55,6 @@ proc poly1305Mac*(key, msg: openArray[byte]): Poly1305Tag =
     secureClearPod(pad1)
     secureClearPod(pad2)
     secureClearPod(pad3)
-  if key.len != poly1305KeyBytes:
-    raise newException(ValueError, "poly1305 requires a 32-byte key")
-
   r0 = uint64(load32Le(key, 0) and 0x3ffffff'u32)
   r1 = uint64((load32Le(key, 3) shr 2) and 0x3ffff03'u32)
   r2 = uint64((load32Le(key, 6) shr 4) and 0x3ffc0ff'u32)
@@ -124,6 +121,15 @@ proc poly1305Mac*(key, msg: openArray[byte]): Poly1305Tag =
     h0 = h0 and poly1305Mask26
     h1 = h1 + c
   result = finalizeTag(h0, h1, h2, h3, h4, pad0, pad1, pad2, pad3)
+
+proc poly1305Mac*(key, msg: openArray[byte]): Poly1305Tag =
+  ## Compute a detached Poly1305 authenticator for `msg` with a 32-byte one-time key.
+  if key.len != poly1305KeyBytes:
+    raise newException(ValueError, "poly1305 requires a 32-byte key")
+  when hasWideMul:
+    result = poly1305Wide(key, msg)
+  else:
+    result = macPieces26(key, msg)
 
 proc poly1305Tag*(key, msg: openArray[byte]): seq[byte] =
   ## Convenience wrapper returning the detached Poly1305 authenticator as a sequence.
