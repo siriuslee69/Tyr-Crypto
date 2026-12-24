@@ -1,9 +1,9 @@
-Commit Message: Larger KEMs: docs/research/larger_kems.md, benchmark, ALGORITHMS.md, PROGRESS/TODO
+Commit Message: TODO: close larger key exchanges (all 7 steps done, wired into Bifrost)
 
-## 2026-12-24 Larger key exchanges (TODO "Larger key exchanges", steps 1–6 done)
+## 2026-12-24 Larger key exchanges (TODO "Larger key exchanges", steps 1–7 done)
 
-Steps 1–6 are complete; step 7 (whether to expose any of them in Bifrost with new wire IDs) awaits
-a user decision (`agents/TODO.md`). Full write-up and reasoning live in `docs/research/larger_kems.md`.
+All 7 steps are complete: steps 1–6 in Tyr-Crypto (`docs/research/larger_kems.md`) and step 7 in
+`Bifrost-ExchangeProtocols` (wire IDs `0x10..0x18` for all nine 2x and 4x sets).
 
 Step 1 (`tools/kem_params.nim`, ~2 s): reproduces all nine official Frodo, ML-KEM, and Saber
 failure rates within 1.2 bits and primal core-SVP `beta` within 1.
