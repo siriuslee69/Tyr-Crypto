@@ -16,7 +16,9 @@
 ## Two multiplication strategies
 ## -----------------------------
 ## Short operands use the obvious method - take each bit of `a` that is
-## set and add a shifted copy of `b`. That costs about n^2 word steps.
+## set and add a shifted copy of `b`. That costs about 64 * n^2 word steps.
+## A processor with a multiply without carries does it in n^2 steps
+## (gf2x_clmul.nim); which way is taken is asked once per short product.
 ##
 ## Long operands use Karatsuba, which splits each operand in half and
 ## trades one of the four half-size multiplications for a few additions:
@@ -45,7 +47,8 @@
 ## ported from the reference implementation's `gf2x.c`.
 
 import runePragmas
-import ../../helpers/secure_memory
+import ../../helpers/[cpu_ways, secure_memory]
+import ./gf2x_clmul
 import ./params
 import ./types
 
@@ -103,7 +106,9 @@ proc schoolbookMul(W: var seq[uint64], rOff, aOff, bOff, n: int)
     mask: uint64 = 0
     i: int = 0
     bit: int = 0
-  i = 0
+  if cpuHasClmul:
+    clmulProduct(addr W[rOff], addr W[aOff], addr W[bOff], n)
+    return
   while i < 2 * n:
     W[rOff + i] = 0'u64
     i = i + 1

@@ -303,6 +303,7 @@ produced honestly from some message cannot be rebuilt, so it gets `Kbar`
      reed_muller.nim   the inner code: one byte out of a noisy block
      code.nim          the two stacked, encode and decode
      gf2x.nim          Karatsuba product of two long bit strings
+     gf2x_clmul.nim    the short products, by the processor's own instruction
      symmetric.nim     the SHAKE-256 stream and the four hashes
      vector.nim        sampling a bit string of an exact weight
      pke.nim           keygen, encrypt, decrypt

@@ -1,4 +1,31 @@
-Commit Message: SHA-1 and SHA-256 use the processor's own instructions
+Commit Message: HQC multiplies with the processor's own carry-less multiply
+
+## 2026-12-24 Handshakes: Ed25519, X25519, ChaCha20, Poly1305, HQC
+
+Found by Bifrost's comparison with TLS 1.3 (`evaluation/benchmarks/vs_tls` there).
+
+```text
+  one fast core, i9-13900K, -d:release    before      now        openssl 3.5
+  --------------------------------------  ----------  ---------  -----------
+  Ed25519, sign                           451 us      18 us      17.5 us
+  Ed25519, check a signature              604 us      35 us      89 us
+  X25519, one shared secret               74 us       22 us      19 us
+  ChaCha20, 16 KiB                        27.7 us     3.9 us
+  Poly1305, 16 KiB                        8.4 us      5.0 us
+  HQC-5, make a key                       12.2 ms     0.81 ms    (not in openssl)
+  HQC-5, wrap a secret                    24.3 ms     1.56 ms    (not in openssl)
+```
+
+The two HQC "before" figures are the plain build of today, which still works the old way.
+
+- `helpers/field25519.nim`: the numbers modulo 2^255 - 19, one module for both curves' routines.
+- `helpers/wide_mul.nim`: 64 x 64 -> 128 bits; also under `macs/poly1305/poly1305_wide.nim`.
+- `kems/hqc/gf2x_clmul.nim`: the instruction PCLMULQDQ, asked of the CPU at start (`cpuHasClmul`).
+- BLAKE3 takes input up to 1 KB without a hasher, and 2 to 7 chunks in the eight-lane way.
+- Falcon still works out its fractions with whole numbers (about 5 ms per handshake). That is on
+  purpose: a processor's own fractions take a different time for some values, and these are secret.
+- Checked: `test_wide_ways` (new), 1500 random Ed25519 keys and signatures old against new, HQC's
+  official vectors, and each touched test file with and without `-d:tyrNoCpuWays -d:tyrSimd=scalar`.
 
 ## 2026-12-24 SHA-1 and SHA-256 in hardware
 
