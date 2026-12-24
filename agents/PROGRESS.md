@@ -1,4 +1,11 @@
-Commit Message: Constant-time P-256, blinded RSA, HQC 2026-10-12, branch-free BIKE and HQC, a tracer for secret branches
+Commit Message: SHA-1 as its own module, for formats that cannot be spoken without it
+
+## 2026-12-24 `tyr/hashes/sha1`
+
+SHA-1 stood privately inside `otp.nim` (and a second time in Torii). It is now one module with
+the same calls as SHA-256 (`sha1Hash`, `initSha1`, `updateSha1`, `finishSha1`); `otp` uses it.
+Needed by Verdandi-VersionControl: git names every object with it. `digest(...)` in
+`tyr/hashes` leaves it out on purpose, because it is broken as a safety measure.
 
 ## 2026-12-24 Three crypto findings closed
 

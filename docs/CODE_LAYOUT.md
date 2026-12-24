@@ -28,7 +28,7 @@ src/
     signatures.nim  signatures/  Proving authorship
       dilithium/ falcon/ sphincs/ ed25519/ ecdsa_p256/
     hashes.nim  hashes/          Fingerprints
-      blake3/ sha3/ sha256/ sha512/
+      blake3/ sha3/ sha256/ sha512/ sha1/ (sha1: old formats only)
     macs.nim  macs/              Keyed fingerprints
       hmac/ poly1305/
     kdfs.nim  kdfs/              Key derivation

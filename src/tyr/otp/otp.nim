@@ -3,6 +3,7 @@
 ## ---------------------------------------------------------
 
 import ../hashes/blake3
+import ../hashes/sha1
 import ../ciphers/gimli_sponge
 import ../ciphers/xchacha20
 import ../ciphers/chacha/xchacha20_simd
@@ -49,101 +50,6 @@ proc counterBytesBe(counter: uint64): array[8, byte] {.inline.} =
     result[7 - i] = byte((counter shr (i * 8)) and 0xff'u64)
     i.inc
 
-proc load32Be(data: openArray[byte], offset: int): uint32 {.inline.} =
-  result =
-    (uint32(data[offset]) shl 24) or
-    (uint32(data[offset + 1]) shl 16) or
-    (uint32(data[offset + 2]) shl 8) or
-    uint32(data[offset + 3])
-
-proc store32Be(dst: var openArray[byte], offset: int; w: uint32) {.inline.} =
-  dst[offset] = byte((w shr 24) and 0xff'u32)
-  dst[offset + 1] = byte((w shr 16) and 0xff'u32)
-  dst[offset + 2] = byte((w shr 8) and 0xff'u32)
-  dst[offset + 3] = byte(w and 0xff'u32)
-
-proc rotl32(x: uint32, n: int): uint32 {.inline.} =
-  (x shl n) or (x shr (32 - n))
-
-proc sha1Digest(input: openArray[byte]): array[20, byte] =
-  var
-    h0 = 0x67452301'u32
-    h1 = 0xefcdab89'u32
-    h2 = 0x98badcfe'u32
-    h3 = 0x10325476'u32
-    h4 = 0xc3d2e1f0'u32
-    padded: seq[byte] = @[]
-    bitLen: uint64 = 0'u64
-    offset = 0
-    i = 0
-  defer:
-    secureClearBytes(padded)
-  if uint64(input.len) > uint64.high div 8'u64 or input.len > high(int) - 128:
-    raise newException(ValueError, "SHA-1 input length is too large")
-  padded = newSeq[byte](input.len + 1)
-  bitLen = uint64(input.len) * 8'u64
-  while i < input.len:
-    padded[i] = input[i]
-    i.inc
-  padded[input.len] = 0x80'u8
-  while (padded.len mod 64) != 56:
-    padded.add(0'u8)
-  i = 7
-  while i >= 0:
-    padded.add(byte((bitLen shr (i * 8)) and 0xff'u64))
-    i.dec
-  while offset < padded.len:
-    var
-      w: array[80, uint32]
-      a = h0
-      b = h1
-      c = h2
-      d = h3
-      e = h4
-      t = 0
-    while t < 16:
-      w[t] = load32Be(padded, offset + t * 4)
-      t.inc
-    while t < 80:
-      w[t] = rotl32(w[t - 3] xor w[t - 8] xor w[t - 14] xor w[t - 16], 1)
-      t.inc
-    t = 0
-    while t < 80:
-      var
-        f: uint32
-        k: uint32
-        temp: uint32
-      if t < 20:
-        f = (b and c) or ((not b) and d)
-        k = 0x5a827999'u32
-      elif t < 40:
-        f = b xor c xor d
-        k = 0x6ed9eba1'u32
-      elif t < 60:
-        f = (b and c) or (b and d) or (c and d)
-        k = 0x8f1bbcdc'u32
-      else:
-        f = b xor c xor d
-        k = 0xca62c1d6'u32
-      temp = rotl32(a, 5) + f + e + k + w[t]
-      e = d
-      d = c
-      c = rotl32(b, 30)
-      b = a
-      a = temp
-      t.inc
-    h0 = h0 + a
-    h1 = h1 + b
-    h2 = h2 + c
-    h3 = h3 + d
-    h4 = h4 + e
-    offset = offset + 64
-  store32Be(result, 0, h0)
-  store32Be(result, 4, h1)
-  store32Be(result, 8, h2)
-  store32Be(result, 12, h3)
-  store32Be(result, 16, h4)
-
 proc hmacSha1(key, msg: openArray[byte]): array[20, byte] =
   var
     keyBlock: seq[byte] = @[]
@@ -166,7 +72,7 @@ proc hmacSha1(key, msg: openArray[byte]): array[20, byte] =
   inner = newSeq[byte](64 + msg.len)
   outer = newSeq[byte](64 + 20)
   if key.len > 64:
-    keyHash = sha1Digest(key)
+    keyHash = sha1Hash(key)
     keyMaterial = newSeq[byte](20)
     while i < 20:
       keyMaterial[i] = keyHash[i]
@@ -189,12 +95,12 @@ proc hmacSha1(key, msg: openArray[byte]): array[20, byte] =
   while i < msg.len:
     inner[64 + i] = msg[i]
     i.inc
-  digest = sha1Digest(inner)
+  digest = sha1Hash(inner)
   i = 0
   while i < 20:
     outer[64 + i] = digest[i]
     i.inc
-  result = sha1Digest(outer)
+  result = sha1Hash(outer)
 
 proc mixMaterial(secret: openArray[byte], counter: uint64; label: string;
     outLen: int): seq[byte] =
