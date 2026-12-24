@@ -144,7 +144,7 @@ proc buildGroups(): seq[TestGroup] =
   addGroup(result, "frodo", ["test_frodo_tyr.nim", "test_frodo_kat.nim", "test_frodo_large.nim"])
   addGroup(result, "bike", ["test_bike_tyr.nim", "test_bike_kat.nim"])
   addGroup(result, "ntru", ["test_ntru_tyr.nim"])
-  addGroup(result, "saber", ["test_saber_tyr.nim"])
+  addGroup(result, "saber", ["test_saber_tyr.nim", "test_saber_large.nim"])
   addGroup(result, "hqc", ["test_hqc_tyr.nim", "test_hqc_kat.nim"])
   addGroup(result, "xwing", ["test_xwing_tyr.nim"])
   addGroup(result, "kem_material", ["test_kem_material_tyr.nim"])

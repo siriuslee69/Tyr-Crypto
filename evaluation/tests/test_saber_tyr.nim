@@ -37,6 +37,8 @@ proc saberVectorPath(v: custom_saber.SaberVariant): string =
     result = joinPath(dir, "saber_PQCkemKAT_2304.rsp")
   of custom_saber.fireSaber:
     result = joinPath(dir, "firesaber_PQCkemKAT_3040.rsp")
+  else:
+    raise newException(ValueError, "no official SABER KAT vector for " & $v)
 
 proc assignSaberKatField(C: var SaberKatCase, key, value: string) =
   if key == "seed":

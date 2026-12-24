@@ -3,11 +3,13 @@
 ## -----------------------------------------------------------
 
 type
-  ## Supported SABER module-LWR KEM parameter sets.
+  ## Supported SABER module-LWR KEM parameter sets, plus Tyr's own rank-8 and rank-16 sets.
   SaberVariant* = enum
     lightSaber,
     saber,
-    fireSaber
+    fireSaber,
+    saber8,   ## Tyr's own: rank 8 (mu = 2, eT = 6, eP = 10)
+    saber16   ## Tyr's own: rank 16 (mu = 4, eT = 6, eP = 11)
 
   ## Compatibility/reporting label; arithmetic is selected at compile time.
   SaberBackend* = enum
@@ -22,11 +24,13 @@ type
     l*: int
     mu*: int
     et*: int
+    ep*: int
     publicKeyBytes*: int
     secretKeyBytes*: int
     ciphertextBytes*: int
     sharedSecretBytes*: int
     polyCoinBytes*: int
+    polyCompressedBytes*: int
     polyVecBytes*: int
     polyVecCompressedBytes*: int
     scaleBytesKem*: int
@@ -54,11 +58,13 @@ const
       l: 2,
       mu: 10,
       et: 3,
+      ep: saberEp,
       publicKeyBytes: 672,
       secretKeyBytes: 1568,
       ciphertextBytes: 736,
       sharedSecretBytes: saberSharedSecretBytes,
       polyCoinBytes: 10 * saberN div 8,
+      polyCompressedBytes: saberPolyCompressedBytes,
       polyVecBytes: 2 * saberPolyBytes,
       polyVecCompressedBytes: 2 * saberPolyCompressedBytes,
       scaleBytesKem: 3 * saberN div 8,
@@ -71,11 +77,13 @@ const
       l: 3,
       mu: 8,
       et: 4,
+      ep: saberEp,
       publicKeyBytes: 992,
       secretKeyBytes: 2304,
       ciphertextBytes: 1088,
       sharedSecretBytes: saberSharedSecretBytes,
       polyCoinBytes: 8 * saberN div 8,
+      polyCompressedBytes: saberPolyCompressedBytes,
       polyVecBytes: 3 * saberPolyBytes,
       polyVecCompressedBytes: 3 * saberPolyCompressedBytes,
       scaleBytesKem: 4 * saberN div 8,
@@ -88,27 +96,77 @@ const
       l: 4,
       mu: 6,
       et: 6,
+      ep: saberEp,
       publicKeyBytes: 1312,
       secretKeyBytes: 3040,
       ciphertextBytes: 1472,
       sharedSecretBytes: saberSharedSecretBytes,
       polyCoinBytes: 6 * saberN div 8,
+      polyCompressedBytes: saberPolyCompressedBytes,
       polyVecBytes: 4 * saberPolyBytes,
       polyVecCompressedBytes: 4 * saberPolyCompressedBytes,
       scaleBytesKem: 6 * saberN div 8,
       indcpaPublicKeyBytes: 4 * saberPolyCompressedBytes + saberSeedBytes,
       indcpaSecretKeyBytes: 4 * saberPolyBytes
+    ),
+    # Tyr's own set, not part of the SABER submission: no outside test values exist.
+    # l = 8 (2 x FireSaber), q = 2^13, p = 2^10 (eP = 10), eT = 6, mu = 2.
+    # Failure rate 2^-251.8 (vs FireSaber 2^-165.3); primal core-SVP beta 1811
+    # (vs 891). Chosen by tools/kem_params.nim; see docs/research/larger_kems.md.
+    saber8: SaberParams(
+      name: "saber8",
+      katName: "Saber-8",
+      l: 8,
+      mu: 2,
+      et: 6,
+      ep: 10,
+      publicKeyBytes: 2592,
+      secretKeyBytes: 5984,
+      ciphertextBytes: 2752,
+      sharedSecretBytes: saberSharedSecretBytes,
+      polyCoinBytes: 2 * saberN div 8,
+      polyCompressedBytes: 10 * saberN div 8,
+      polyVecBytes: 8 * saberPolyBytes,
+      polyVecCompressedBytes: 8 * (10 * saberN div 8),
+      scaleBytesKem: 6 * saberN div 8,
+      indcpaPublicKeyBytes: 8 * (10 * saberN div 8) + saberSeedBytes,
+      indcpaSecretKeyBytes: 8 * saberPolyBytes
+    ),
+    # Tyr's own set, not part of the SABER submission: no outside test values exist.
+    # l = 16 (4 x FireSaber), q = 2^13, p = 2^11 (eP = 11), eT = 6, mu = 4.
+    # Failure rate 2^-230.5 (vs FireSaber 2^-165.3); primal core-SVP beta 3802
+    # (vs 891). Chosen by tools/kem_params.nim; see docs/research/larger_kems.md.
+    saber16: SaberParams(
+      name: "saber16",
+      katName: "Saber-16",
+      l: 16,
+      mu: 4,
+      et: 6,
+      ep: 11,
+      publicKeyBytes: 5664,
+      secretKeyBytes: 12384,
+      ciphertextBytes: 5824,
+      sharedSecretBytes: saberSharedSecretBytes,
+      polyCoinBytes: 4 * saberN div 8,
+      polyCompressedBytes: 11 * saberN div 8,
+      polyVecBytes: 16 * saberPolyBytes,
+      polyVecCompressedBytes: 16 * (11 * saberN div 8),
+      scaleBytesKem: 6 * saberN div 8,
+      indcpaPublicKeyBytes: 16 * (11 * saberN div 8) + saberSeedBytes,
+      indcpaSecretKeyBytes: 16 * saberPolyBytes
     )
   ]
 
 const
-  saberMaxRank* {.intdefine.}: int = 4
-    ## Largest rank L this build can run: 2 = LightSaber only, 3 = up to
-    ## Saber, 4 = all three (default). Every matrix and vector is sized by it,
-    ## so on a small device `-d:saberMaxRank=2` saves about 14 KB of stack.
+  saberStandard*: set[SaberVariant] = {lightSaber .. fireSaber}
+    ## The official SABER sets; saber8 and saber16 are Tyr's own.
+  saberMaxRank* {.intdefine.}: int = 16
+    ## Largest rank L this build can run: 2 = LightSaber only, 3 = up to Saber,
+    ## 4 = official sets only, 8 = up to saber8, 16 = all sets (default).
+    ## On a small device `-d:saberMaxRank=2` keeps matrices on the stack at 2 KB.
 
-when saberMaxRank < 2 or saberMaxRank > 4:
-  {.error: "-d:saberMaxRank must be 2, 3 or 4".}
+when saberMaxRank < 2 or saberMaxRank > 16:
+  {.error: "-d:saberMaxRank must be between 2 and 16".}
 
 proc saberVariantBuilt*(v: SaberVariant): bool {.inline.} =
   ## v: parameter set. True when this build's buffers are large enough for it.

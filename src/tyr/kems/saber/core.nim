@@ -166,12 +166,12 @@ proc bs2polq(r: var SaberPoly, src: openArray[byte]) =
   unpackBits(r.coeffs, src, saberEq, saberN)
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `polp2bs`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
-proc polp2bs(dst: var openArray[byte], a: SaberPoly) =
-  packBits(dst, a.coeffs, saberEp, saberN)
+proc polp2bs(dst: var openArray[byte], p: SaberParams, a: SaberPoly) =
+  packBits(dst, a.coeffs, p.ep, saberN)
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `bs2polp`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
-proc bs2polp(r: var SaberPoly, src: openArray[byte]) =
-  unpackBits(r.coeffs, src, saberEp, saberN)
+proc bs2polp(r: var SaberPoly, p: SaberParams, src: openArray[byte]) =
+  unpackBits(r.coeffs, src, p.ep, saberN)
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `polt2bs`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc polt2bs(dst: var openArray[byte], p: SaberParams, a: SaberPoly) =
@@ -210,8 +210,8 @@ proc polvecp2bs(dst: var openArray[byte], p: SaberParams, V: SaberPolyVec) =
     o: int = 0
   i = 0
   while i < p.l:
-    o = i * saberPolyCompressedBytes
-    polp2bs(dst.toOpenArray(o, o + saberPolyCompressedBytes - 1), V[i])
+    o = i * p.polyCompressedBytes
+    polp2bs(dst.toOpenArray(o, o + p.polyCompressedBytes - 1), p, V[i])
     i = i + 1
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `bs2polvecp`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
@@ -221,8 +221,8 @@ proc bs2polvecp(V: var SaberPolyVec, p: SaberParams, src: openArray[byte]) =
     o: int = 0
   i = 0
   while i < p.l:
-    o = i * saberPolyCompressedBytes
-    bs2polp(V[i], src.toOpenArray(o, o + saberPolyCompressedBytes - 1))
+    o = i * p.polyCompressedBytes
+    bs2polp(V[i], p, src.toOpenArray(o, o + p.polyCompressedBytes - 1))
     i = i + 1
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `bs2polmsg`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
@@ -313,6 +313,27 @@ proc cbd(r: var SaberPoly, p: SaberParams, buf: openArray[byte]) {.otterBench.} 
       b2 = (d shr 15) and 0x07'u64
       a3 = (d shr 18) and 0x07'u64
       b3 = d shr 21
+    of 4:
+      t = loadLe(buf, 2 * i, 2)
+      d = (t and 0x5555'u64) + ((t shr 1) and 0x5555'u64)
+      a0 = d and 0x03'u64
+      b0 = (d shr 2) and 0x03'u64
+      a1 = (d shr 4) and 0x03'u64
+      b1 = (d shr 6) and 0x03'u64
+      a2 = (d shr 8) and 0x03'u64
+      b2 = (d shr 10) and 0x03'u64
+      a3 = (d shr 12) and 0x03'u64
+      b3 = (d shr 14) and 0x03'u64
+    of 2:
+      t = uint64(buf[i])
+      a0 = t and 0x01'u64
+      b0 = (t shr 1) and 0x01'u64
+      a1 = (t shr 2) and 0x01'u64
+      b1 = (t shr 3) and 0x01'u64
+      a2 = (t shr 4) and 0x01'u64
+      b2 = (t shr 5) and 0x01'u64
+      a3 = (t shr 6) and 0x01'u64
+      b3 = (t shr 7) and 0x01'u64
     else:
       raise newException(ValueError, "unsupported SABER noise width")
     r.coeffs[4 * i + 0] = u16Sub(uint16(a0), uint16(b0))
@@ -1308,14 +1329,17 @@ proc innerProd(c: var SaberPoly, p: SaberParams, b, s: SaberPolyVec) {.otterBenc
       polyMulInto(c, b[i], s[i], true)
     i = i + 1
 
-when not defined(saberHeapBuffers):
+const
+  saberUseHeap = defined(saberHeapBuffers) or saberMaxRank > 4
+
+when not saberUseHeap:
   const
     saberMaxMatrixBytes = saberMaxRank * saberMaxRank * saberPolyBytes
     saberMaxSecretBytes = 3 * saberN
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `genMatrix`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc genMatrix(A: var SaberMatrix, p: SaberParams, seed: openArray[byte]) {.otterBench.} =
-  when not defined(saberHeapBuffers):
+  when not saberUseHeap:
     var
       buf: array[saberMaxMatrixBytes, byte] = default(array[saberMaxMatrixBytes, byte])
       i: int = 0
@@ -1345,7 +1369,7 @@ proc genMatrix(A: var SaberMatrix, p: SaberParams, seed: openArray[byte]) {.otte
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `genSecret`; pitfall: avoid secret-dependent branches, indices, and unbounded secret lifetimes.
 proc genSecret(s: var SaberPolyVec, p: SaberParams, seed: openArray[byte]) {.otterBench.} =
-  when not defined(saberHeapBuffers):
+  when not saberUseHeap:
     var
       buf: array[saberMaxSecretBytes, byte] = default(array[saberMaxSecretBytes, byte])
       i: int = 0
@@ -1374,21 +1398,20 @@ proc genSecret(s: var SaberPolyVec, p: SaberParams, seed: openArray[byte]) {.ott
     secureClearBytes(buf)
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `h1`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
-proc h1(): uint16 {.inline.} =
-  result = uint16(1 shl (saberEq - saberEp - 1))
+proc h1(p: SaberParams): uint16 {.inline.} =
+  result = uint16(1 shl (saberEq - p.ep - 1))
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `h2`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc h2(p: SaberParams): uint16 {.inline.} =
-  result = uint16((1 shl (saberEp - 2)) -
-    (1 shl (saberEp - p.et - 1)) +
-    (1 shl (saberEq - saberEp - 1)))
+  result = uint16((1 shl (p.ep - 2)) -
+    (1 shl (p.ep - p.et - 1)) +
+    (1 shl (saberEq - p.ep - 1)))
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `indcpaKeypair`; pitfall: keep transcript order, domain separation, sizes, and secret wiping exact.
 proc indcpaKeypair*(pk, sk: var openArray[byte], p: SaberParams,
     R: var PqRandomContext) {.otterBench.} =
   ## Generate a SABER IND-CPA keypair into caller-owned buffers.
   var
-    A: SaberMatrix = default(SaberMatrix)
     s: SaberPolyVec = default(SaberPolyVec)
     res: SaberPolyVec = default(SaberPolyVec)
     seedA: seq[byte] = @[]
@@ -1402,17 +1425,26 @@ proc indcpaKeypair*(pk, sk: var openArray[byte], p: SaberParams,
   rand = pqRandomBytes(R, saberNoiseSeedBytes)
   genSecret(s, p, rand)
   polvecq2bs(sk.toOpenArray(0, p.indcpaSecretKeyBytes - 1), p, s)
-  genMatrix(A, p, seedHash)
-  matrixVectorMul(res, p, A, s, true)
+  when saberUseHeap:
+    var
+      A = new(SaberMatrix)
+    genMatrix(A[], p, seedHash)
+    matrixVectorMul(res, p, A[], s, true)
+  else:
+    var
+      A: SaberMatrix = default(SaberMatrix)
+    genMatrix(A, p, seedHash)
+    matrixVectorMul(res, p, A, s, true)
   i = 0
   while i < p.l:
     j = 0
     while j < saberN:
-      res[i].coeffs[j] = (u16Add(res[i].coeffs[j], h1()) shr (saberEq - saberEp)) and
+      res[i].coeffs[j] = (u16Add(res[i].coeffs[j], h1(p)) shr (saberEq - p.ep)) and
         uint16(saberQ - 1)
       j = j + 1
     i = i + 1
   polvecp2bs(pk.toOpenArray(0, p.polyVecCompressedBytes - 1), p, res)
+  secureClearPod(s)
   secureClearBytes(seedA)
   secureClearBytes(seedHash)
   secureClearBytes(rand)
@@ -1422,12 +1454,12 @@ proc indcpaEnc*(ciphertext: var openArray[byte], m, noiseseed, pk: openArray[byt
     p: SaberParams) {.otterBench.} =
   ## Encrypt one SABER IND-CPA message.
   var
-    A: SaberMatrix = default(SaberMatrix)
     res: SaberPolyVec = default(SaberPolyVec)
     s: SaberPolyVec = default(SaberPolyVec)
     temp: SaberPolyVec = default(SaberPolyVec)
     vprime: SaberPoly = default(SaberPoly)
     message: SaberPoly = default(SaberPoly)
+    pMask: uint16 = uint16((1 shl p.ep) - 1)
     seedAOff: int = 0
     msgOff: int = 0
     i: int = 0
@@ -1435,13 +1467,21 @@ proc indcpaEnc*(ciphertext: var openArray[byte], m, noiseseed, pk: openArray[byt
   seedAOff = p.polyVecCompressedBytes
   msgOff = p.polyVecCompressedBytes
   genSecret(s, p, noiseseed)
-  genMatrix(A, p, pk.toOpenArray(seedAOff, seedAOff + saberSeedBytes - 1))
-  matrixVectorMul(res, p, A, s, false)
+  when saberUseHeap:
+    var
+      A = new(SaberMatrix)
+    genMatrix(A[], p, pk.toOpenArray(seedAOff, seedAOff + saberSeedBytes - 1))
+    matrixVectorMul(res, p, A[], s, false)
+  else:
+    var
+      A: SaberMatrix = default(SaberMatrix)
+    genMatrix(A, p, pk.toOpenArray(seedAOff, seedAOff + saberSeedBytes - 1))
+    matrixVectorMul(res, p, A, s, false)
   i = 0
   while i < p.l:
     j = 0
     while j < saberN:
-      res[i].coeffs[j] = (u16Add(res[i].coeffs[j], h1()) shr (saberEq - saberEp)) and
+      res[i].coeffs[j] = (u16Add(res[i].coeffs[j], h1(p)) shr (saberEq - p.ep)) and
         uint16(saberQ - 1)
       j = j + 1
     i = i + 1
@@ -1451,12 +1491,13 @@ proc indcpaEnc*(ciphertext: var openArray[byte], m, noiseseed, pk: openArray[byt
   bs2polmsg(message, m)
   i = 0
   while i < saberN:
-    vprime.coeffs[i] = u16Add(vprime.coeffs[i], u16Sub(h1(),
-      uint16(uint32(message.coeffs[i]) shl (saberEp - 1))))
-    vprime.coeffs[i] = vprime.coeffs[i] and uint16(saberP - 1)
-    vprime.coeffs[i] = vprime.coeffs[i] shr (saberEp - p.et)
+    vprime.coeffs[i] = u16Add(vprime.coeffs[i], u16Sub(h1(p),
+      uint16(uint32(message.coeffs[i]) shl (p.ep - 1))))
+    vprime.coeffs[i] = vprime.coeffs[i] and pMask
+    vprime.coeffs[i] = vprime.coeffs[i] shr (p.ep - p.et)
     i = i + 1
   polt2bs(ciphertext.toOpenArray(msgOff, msgOff + p.scaleBytesKem - 1), p, vprime)
+  secureClearPod(s)
   clearPoly(message)
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `indcpaDec`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
@@ -1468,6 +1509,7 @@ proc indcpaDec*(m: var openArray[byte], sk, ciphertext: openArray[byte],
     s: SaberPolyVec = default(SaberPolyVec)
     v: SaberPoly = default(SaberPoly)
     cm: SaberPoly = default(SaberPoly)
+    pMask: uint16 = uint16((1 shl p.ep) - 1)
     packedCmOff: int = 0
     i: int = 0
   packedCmOff = p.polyVecCompressedBytes
@@ -1478,11 +1520,12 @@ proc indcpaDec*(m: var openArray[byte], sk, ciphertext: openArray[byte],
   i = 0
   while i < saberN:
     v.coeffs[i] = u16Add(v.coeffs[i], u16Sub(h2(p),
-      uint16(uint32(cm.coeffs[i]) shl (saberEp - p.et))))
-    v.coeffs[i] = v.coeffs[i] and uint16(saberP - 1)
-    v.coeffs[i] = v.coeffs[i] shr (saberEp - 1)
+      uint16(uint32(cm.coeffs[i]) shl (p.ep - p.et))))
+    v.coeffs[i] = v.coeffs[i] and pMask
+    v.coeffs[i] = v.coeffs[i] shr (p.ep - 1)
     i = i + 1
   polmsg2bs(m, v)
+  secureClearPod(s)
 
 ## Reference: [SABER-R3] sections 4-6, algorithms 1-9; polynomial arithmetic and internal algorithm steps for `saberKemKeypairInto`; pitfall: keep transcript order, domain separation, sizes, and secret wiping exact.
 proc saberKemKeypairInto*(pk, sk: var openArray[byte], p: SaberParams,

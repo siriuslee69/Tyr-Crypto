@@ -49,10 +49,14 @@ tyrExplicitCapabilities = false  # true: default becomes scalar; pass -d:avx2 ..
 #    tyrKem     parameter sets (Tyr names)
 #    ---------  --------------------------------------------------------
 #    mlkem      mlkem512 mlkem768 mlkem1024          (FIPS 203)
-#    saber      lightSaber saber fireSaber           (see saberMaxRank)
+#               mlkem2048 mlkem4096                  (Tyr's own, see mlkemMaxK)
+#    saber      lightSaber saber fireSaber           (official)
+#               saber8 saber16                       (Tyr's own, see saberMaxRank)
 #    ntru       ntruHps2048509 ntruHps2048677 ntruHps4096821 ntruHrss701
+#               ntruHps40961229                      (official round 3)
 #    frodo      frodo640aes frodo640shake frodo976aes frodo976shake
 #               frodo1344aes frodo1344shake
+#               frodo2688aes frodo2688shake frodo5376aes frodo5376shake (Tyr's own)
 #    mceliece   mceliece6688128f mceliece6960119f mceliece8192128f
 #    bike       bikeL1
 #    hqc        hqc1 hqc3 hqc5
@@ -69,8 +73,11 @@ tyrHash = ""             # blake3 sha256 sha512 sha3
 tyrMac = ""              # poly1305 hmac
 tyrKdf = ""              # argon2 blake3gimli custom
 # -- memory
-saberMaxRank = 4         # largest Saber rank the arrays hold:
-                         #   2 = lightSaber only, 3 = + saber, 4 = + fireSaber
+mlkemMaxK = 16           # largest ML-KEM rank the arrays hold:
+                         #   4 = FIPS 203 sets only, 8 = + mlkem2048, 16 = + mlkem4096
+saberMaxRank = 16        # largest Saber rank the arrays hold:
+                         #   2 = lightSaber only, 3 = + saber, 4 = + fireSaber,
+                         #   8 = + saber8, 16 = + saber16 (uses heap above 4)
                          # (Bifrost sets this itself from bifrostKems)
 saberHeapBuffers = false # true: Saber scratch on the heap, not the stack
 frodoMaterializeShakeMatrix = false  # true: whole Frodo matrix in memory (faster, larger)
