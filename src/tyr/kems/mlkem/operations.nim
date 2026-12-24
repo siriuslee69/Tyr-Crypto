@@ -46,6 +46,7 @@ proc mlkemTyrKeypairFromParts*(v: MlKemVariant, indcpaSeed, zSeed: openArray[byt
   var
     p: MlKemParams = params(v)
     pkHash: array[mlkemSymBytes, byte] = default(array[mlkemSymBytes, byte])
+  requireMlKemRank(p)
   if indcpaSeed.len != 32:
     raise newException(ValueError, "ML-KEM indcpa keypair seed must be 32 bytes")
   if zSeed.len != 32:
@@ -113,6 +114,7 @@ proc mlkemTyrEncaps*(v: MlKemVariant, pk: openArray[byte], seed: seq[byte] = @[]
     buf: array[2 * mlkemSymBytes, byte] = default(array[2 * mlkemSymBytes, byte])
     kr: array[2 * mlkemSymBytes, byte] = default(array[2 * mlkemSymBytes, byte])
     pkHash: array[mlkemSymBytes, byte] = default(array[mlkemSymBytes, byte])
+  requireMlKemRank(p)
   if pk.len != p.publicKeyBytes:
     raise newException(ValueError, "invalid ML-KEM public key length")
   if not publicKeyIsReduced(p, pk):
@@ -162,16 +164,18 @@ proc mlkemTyrTryDecaps(v: MlKemVariant, sk, ct: openArray[byte]): tuple[sharedSe
     p: MlKemParams = params(v)
     buf: array[2 * mlkemSymBytes, byte] = default(array[2 * mlkemSymBytes, byte])
     kr: array[2 * mlkemSymBytes, byte] = default(array[2 * mlkemSymBytes, byte])
-    cmp: array[1568, byte] = default(array[1568, byte])
+    cmp: seq[byte] = @[]
     kBad: array[mlkemSymBytes, byte] = default(array[mlkemSymBytes, byte])
     zc: seq[byte] = @[]
     fail: int = 0
+  requireMlKemRank(p)
   if sk.len != p.secretKeyBytes:
     raise newException(ValueError, "invalid ML-KEM secret key length")
   if ct.len != p.ciphertextBytes:
     raise newException(ValueError, "invalid ML-KEM ciphertext length")
   if not secretKeyHashMatches(p, sk):
     raise newException(ValueError, "ML-KEM secret key fails its H(ek) check")
+  cmp = newSeq[byte](p.ciphertextBytes)
   indcpaDecInto(p, buf.toOpenArray(0, mlkemSymBytes - 1), ct,
     sk.toOpenArray(0, p.indcpaSecretKeyBytes - 1))
   copyBytes(buf, mlkemSymBytes, sk.toOpenArray(p.secretKeyBytes - 2 * mlkemSymBytes,

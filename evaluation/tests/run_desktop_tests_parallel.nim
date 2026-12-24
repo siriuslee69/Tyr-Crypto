@@ -140,7 +140,7 @@ proc buildGroups(): seq[TestGroup] =
   addGroup(result, "x25519", ["test_x25519_custom.nim", "test_x25519_simd.nim"])
   addGroup(result, "ed25519", ["test_ed25519_custom.nim"])
   addGroup(result, "classical", ["test_classical_asymmetric_boundaries.nim", "test_ecdsa_p256.nim", "test_ecdsa_p384.nim", "test_rsa_blinding.nim", "test_csr.nim"])
-  addGroup(result, "mlkem", ["test_mlkem_tyr.nim", "test_mlkem_kat.nim"])
+  addGroup(result, "mlkem", ["test_mlkem_tyr.nim", "test_mlkem_kat.nim", "test_mlkem_large.nim"])
   addGroup(result, "frodo", ["test_frodo_tyr.nim", "test_frodo_kat.nim", "test_frodo_large.nim"])
   addGroup(result, "bike", ["test_bike_tyr.nim", "test_bike_kat.nim"])
   addGroup(result, "ntru", ["test_ntru_tyr.nim"])

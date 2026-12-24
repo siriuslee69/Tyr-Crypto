@@ -8,6 +8,26 @@ import ./util
 
 {.push boundChecks: off.}
 
+## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; noise, error, and secret sampling rules for `cbd1` (Tyr's own rank-8/16 sets, eta = 1); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc cbd1(R: var Poly, buf: openArray[byte]) =
+  ## Sample 256 coefficients from centered binomial B_1 (2 bits each, 64 bytes).
+  var
+    i: int = 0
+    j: int = 0
+    t: uint32 = 0
+    a: int16 = 0
+    b: int16 = 0
+  i = 0
+  while i < mlkemN div 16:
+    t = load32Le(buf, 4 * i)
+    j = 0
+    while j < 16:
+      a = int16((t shr (2 * j)) and 1'u32)
+      b = int16((t shr (2 * j + 1)) and 1'u32)
+      R.coeffs[16 * i + j] = a - b
+      j = j + 1
+    i = i + 1
+
 ## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; noise, error, and secret sampling rules for `cbd2`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc cbd2(R: var Poly, buf: openArray[byte]) =
   var
@@ -57,6 +77,8 @@ proc cbd3(R: var Poly, buf: openArray[byte]) =
 proc polyCbdEta1Into*(p: MlKemParams, r: var Poly, buf: openArray[byte]) =
   ## Sample a polynomial from the eta1 centered binomial distribution into a caller-owned polynomial.
   case p.eta1
+  of 1:
+    cbd1(r, buf)
   of 2:
     cbd2(r, buf)
   of 3:
@@ -73,6 +95,8 @@ proc polyCbdEta1*(p: MlKemParams, buf: openArray[byte]): Poly =
 proc polyCbdEta2Into*(p: MlKemParams, r: var Poly, buf: openArray[byte]) =
   ## Sample a polynomial from the eta2 centered binomial distribution into a caller-owned polynomial.
   case p.eta2
+  of 1:
+    cbd1(r, buf)
   of 2:
     cbd2(r, buf)
   else:

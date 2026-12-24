@@ -221,12 +221,19 @@ proc compress10Block(dst: var openArray[byte], o: int, P: Poly, c: int) {.inline
 ## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; polynomial arithmetic and internal algorithm steps for `polyvecCompressInto`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc polyvecCompressInto*(dst: var openArray[byte], p: MlKemParams, a: PolyVec) =
   ## Compress and serialize a ML-KEM polynomial vector into a caller-provided buffer.
-  ##   11 bits per number (ML-KEM-1024) or 10 bits (512 / 768)
+  ##   12 bits per number (uncompressed mod q, mlkem4096),
+  ##   11 bits per number (ML-KEM-1024 / mlkem2048), or 10 bits (512 / 768)
   var
     i: int = 0
     j: int = 0
   if dst.len != p.polyVecCompressedBytes:
     raise newException(ValueError, "invalid ML-KEM compressed polyvec length")
+  if p.polyVecCompressedBytes == p.k * mlkemPolyBytes:
+    while i < p.k:
+      polyToBytesInto(dst.toOpenArray(i * mlkemPolyBytes,
+        (i + 1) * mlkemPolyBytes - 1), a.vec[i])
+      i = i + 1
+    return
   if p.polyVecCompressedBytes == p.k * 352:
     while i < p.k:
       j = 0
@@ -288,12 +295,19 @@ proc decompress10Block(P: var Poly, c: int, A: openArray[byte], o: int) {.inline
 ## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; polynomial arithmetic and internal algorithm steps for `polyvecDecompressInto`; pitfall: reject malformed or non-canonical input before indexed access.
 proc polyvecDecompressInto*(r: var PolyVec, p: MlKemParams, A: openArray[byte]) =
   ## Decompress and deserialize a ML-KEM polynomial vector into a caller-provided vector.
-  ##   11 bits per number (ML-KEM-1024) or 10 bits (512 / 768)
+  ##   12 bits per number (uncompressed mod q, mlkem4096),
+  ##   11 bits per number (ML-KEM-1024 / mlkem2048), or 10 bits (512 / 768)
   var
     i: int = 0
     j: int = 0
   if A.len != p.polyVecCompressedBytes:
     raise newException(ValueError, "invalid ML-KEM compressed polyvec length")
+  if p.polyVecCompressedBytes == p.k * mlkemPolyBytes:
+    while i < p.k:
+      polyFromBytesInto(r.vec[i], A.toOpenArray(i * mlkemPolyBytes,
+        (i + 1) * mlkemPolyBytes - 1))
+      i = i + 1
+    return
   if p.polyVecCompressedBytes == p.k * 352:
     while i < p.k:
       j = 0
@@ -477,6 +491,70 @@ proc polyvecMulCacheCompute*(p: MlKemParams, x: var PolyVecMulCache, a: PolyVec)
     while i < p.k:
       polyMulCacheCompute(x[i], a.vec[i])
       i = i + 1
+
+## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; polynomial arithmetic and internal algorithm steps for `polyvecBaseMulAccGeneral`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
+proc polyvecBaseMulAccGeneral(p: MlKemParams, r: var Poly, a, b: PolyVec,
+    bCache: var PolyVecMulCache) {.inline.} =
+  ## General-rank cached base-multiply accumulator (used for k = 8, 16, etc.).
+  ## Up to k = 16: each lane sum is at most 16 * 1.4e7 = 2.2e8 < 2.0e9, so
+  ## int32 accumulation and montgomeryReduce stay well inside their bounds.
+  var
+    i: int = 0
+    k: int = 0
+    t0: int32 = 0
+    t1: int32 = 0
+  when defined(avx2):
+    var
+      acc0: navx.M256i = default(navx.M256i)
+      acc1: navx.M256i = default(navx.M256i)
+    while i + 8 <= mlkemN div 2:
+      acc0 = navx2.mm256_setzero_si256()
+      acc1 = navx2.mm256_setzero_si256()
+      k = 0
+      while k < p.k:
+        baseMulCachedTermsChunk8(unsafeAddr a.vec[k].coeffs[2 * i],
+          unsafeAddr b.vec[k].coeffs[2 * i], unsafeAddr bCache[k][i], acc0, acc1)
+        k = k + 1
+      storeBaseMulAccReducedChunk8(unsafeAddr r.coeffs[2 * i],
+        unsafeAddr r.coeffs[2 * i + 8], acc0, acc1)
+      i = i + 8
+  when defined(sse2):
+    while i + 4 <= mlkemN div 2:
+      var
+        acc0x4: array[4, int32] = default(array[4, int32])
+        acc1x4: array[4, int32] = default(array[4, int32])
+      k = 0
+      while k < p.k:
+        baseMulCachedTermsChunk4Sse2(unsafeAddr a.vec[k].coeffs[2 * i],
+          unsafeAddr b.vec[k].coeffs[2 * i], unsafeAddr bCache[k][i], acc0x4, acc1x4)
+        k = k + 1
+      storeBaseMulAccReducedChunk4(unsafeAddr r.coeffs[2 * i], acc0x4, acc1x4)
+      i = i + 4
+  when defined(neon) or defined(arm64) or defined(aarch64):
+    while i + 4 <= mlkemN div 2:
+      var
+        acc0x4: array[4, int32] = default(array[4, int32])
+        acc1x4: array[4, int32] = default(array[4, int32])
+      k = 0
+      while k < p.k:
+        baseMulCachedTermsChunk4Neon(unsafeAddr a.vec[k].coeffs[2 * i],
+          unsafeAddr b.vec[k].coeffs[2 * i], unsafeAddr bCache[k][i], acc0x4, acc1x4)
+        k = k + 1
+      storeBaseMulAccReducedChunk4(unsafeAddr r.coeffs[2 * i], acc0x4, acc1x4)
+      i = i + 4
+  while i < mlkemN div 2:
+    t0 = 0
+    t1 = 0
+    k = 0
+    while k < p.k:
+      t0 = t0 + int32(a.vec[k].coeffs[2 * i + 1]) * int32(bCache[k][i])
+      t0 = t0 + int32(a.vec[k].coeffs[2 * i + 0]) * int32(b.vec[k].coeffs[2 * i + 0])
+      t1 = t1 + int32(a.vec[k].coeffs[2 * i + 0]) * int32(b.vec[k].coeffs[2 * i + 1])
+      t1 = t1 + int32(a.vec[k].coeffs[2 * i + 1]) * int32(b.vec[k].coeffs[2 * i + 0])
+      k = k + 1
+    r.coeffs[2 * i + 0] = montgomeryReduce(t0)
+    r.coeffs[2 * i + 1] = montgomeryReduce(t1)
+    i = i + 1
 
 ## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; polynomial arithmetic and internal algorithm steps for `polyvecBaseMulAccMontgomeryCached`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc polyvecBaseMulAccMontgomeryCached*(p: MlKemParams, r: var Poly, a, b: PolyVec,
@@ -666,21 +744,7 @@ proc polyvecBaseMulAccMontgomeryCached*(p: MlKemParams, r: var Poly, a, b: PolyV
       r.coeffs[2 * i + 1] = montgomeryReduce(t1)
       i = i + 1
   else:
-    var
-      k: int = 0
-    while i < mlkemN div 2:
-      t0 = 0
-      t1 = 0
-      k = 0
-      while k < p.k:
-        t0 = t0 + int32(a.vec[k].coeffs[2 * i + 1]) * int32(bCache[k][i])
-        t0 = t0 + int32(a.vec[k].coeffs[2 * i + 0]) * int32(b.vec[k].coeffs[2 * i + 0])
-        t1 = t1 + int32(a.vec[k].coeffs[2 * i + 0]) * int32(b.vec[k].coeffs[2 * i + 1])
-        t1 = t1 + int32(a.vec[k].coeffs[2 * i + 1]) * int32(b.vec[k].coeffs[2 * i + 0])
-        k = k + 1
-      r.coeffs[2 * i + 0] = montgomeryReduce(t0)
-      r.coeffs[2 * i + 1] = montgomeryReduce(t1)
-      i = i + 1
+    polyvecBaseMulAccGeneral(p, r, a, b, bCache)
   polyReduce(r)
 
 ## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; polynomial arithmetic and internal algorithm steps for `polyvecReduce`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.

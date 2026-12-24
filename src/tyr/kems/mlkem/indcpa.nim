@@ -166,29 +166,38 @@ proc sampleUniformPoly(p: MlKemParams, r: var Poly, seed: openArray[byte], x, y:
     filled = filled + rejUniformFill(r.coeffs, filled, mlkemN - filled,
       buf.toOpenArray(0, buflen - 1))
 
+## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; public-key encryption key generation, encryption, and decryption algorithms for `genMatrixRow`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc genMatrixRow(p: MlKemParams, row: var PolyVec, seed: openArray[byte],
+    rowIdx: int, transposed: bool) {.inline.} =
+  ## Generate one row of the ML-KEM public matrix A or A^T so callers do not
+  ## need to keep a full k x k PolyMatrix on the stack.
+  var
+    j: int = 0
+    x: byte = 0
+    y: byte = 0
+  j = 0
+  while j < p.k:
+    if transposed:
+      x = byte(rowIdx)
+      y = byte(j)
+    else:
+      x = byte(j)
+      y = byte(rowIdx)
+    sampleUniformPoly(p, row.vec[j], seed, x, y)
+    j = j + 1
+
 ## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; public-key encryption key generation, encryption, and decryption algorithms for `genMatrix`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc genMatrix*(p: MlKemParams, M: var PolyMatrix, seed: openArray[byte], transposed: bool) =
   ## Deterministically generate the ML-KEM public matrix A or A^T.
   otterSpan("mlkem.genMatrix"):
     var
       i: int = 0
-      j: int = 0
-      x: byte = 0
-      y: byte = 0
+    requireMlKemRank(p)
     if seed.len != mlkemSymBytes:
       raise newException(ValueError, "ML-KEM matrix seed must be 32 bytes")
     i = 0
     while i < p.k:
-      j = 0
-      while j < p.k:
-        if transposed:
-          x = byte(i)
-          y = byte(j)
-        else:
-          x = byte(j)
-          y = byte(i)
-        sampleUniformPoly(p, M[i].vec[j], seed, x, y)
-        j = j + 1
+      genMatrixRow(p, M[i], seed, i, transposed)
       i = i + 1
 
 ## Reference: [FIPS-203] sections 4-7 and algorithms 1-21; public-key encryption key generation, encryption, and decryption algorithms for `genMatrix`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
@@ -203,12 +212,13 @@ proc indcpaKeypairInto*(p: MlKemParams, pk, sk: var openArray[byte], seed: openA
     material: array[mlkemSymBytes + 1, byte] = default(array[mlkemSymBytes + 1, byte])
     buf {.noinit.}: array[2 * mlkemSymBytes, byte]
     nonce: byte = 0
-    a {.noinit.}: PolyMatrix
+    row {.noinit.}: PolyVec
     e {.noinit.}: PolyVec
     pkpv {.noinit.}: PolyVec
     skpv {.noinit.}: PolyVec
     skpvCache {.noinit.}: PolyVecMulCache
     i: int = 0
+  requireMlKemRank(p)
   if seed.len != mlkemSymBytes:
     raise newException(ValueError, "ML-KEM seeded keypair requires a 32-byte seed")
   if pk.len != p.indcpaPublicKeyBytes:
@@ -221,7 +231,6 @@ proc indcpaKeypairInto*(p: MlKemParams, pk, sk: var openArray[byte], seed: openA
   material[mlkemSymBytes] = byte(p.k)
   hashGInto(buf, material)
   secureClearBytes(material)
-  genMatrix(p, a, buf.toOpenArray(0, mlkemSymBytes - 1), false)
   nonce = 0'u8
   i = 0
   while i < p.k:
@@ -236,34 +245,13 @@ proc indcpaKeypairInto*(p: MlKemParams, pk, sk: var openArray[byte], seed: openA
   polyvecNtt(p, skpv)
   polyvecNtt(p, e)
   polyvecMulCacheCompute(p, skpvCache, skpv)
-  case p.k
-  of 2:
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[0], a[0], skpv, skpvCache)
-    polyToMont(pkpv.vec[0])
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[1], a[1], skpv, skpvCache)
-    polyToMont(pkpv.vec[1])
-  of 3:
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[0], a[0], skpv, skpvCache)
-    polyToMont(pkpv.vec[0])
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[1], a[1], skpv, skpvCache)
-    polyToMont(pkpv.vec[1])
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[2], a[2], skpv, skpvCache)
-    polyToMont(pkpv.vec[2])
-  of 4:
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[0], a[0], skpv, skpvCache)
-    polyToMont(pkpv.vec[0])
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[1], a[1], skpv, skpvCache)
-    polyToMont(pkpv.vec[1])
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[2], a[2], skpv, skpvCache)
-    polyToMont(pkpv.vec[2])
-    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[3], a[3], skpv, skpvCache)
-    polyToMont(pkpv.vec[3])
-  else:
-    i = 0
-    while i < p.k:
-      polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[i], a[i], skpv, skpvCache)
-      polyToMont(pkpv.vec[i])
-      i = i + 1
+  i = 0
+  while i < p.k:
+    otterSpan("mlkem.genMatrix"):
+      genMatrixRow(p, row, buf.toOpenArray(0, mlkemSymBytes - 1), i, false)
+    polyvecBaseMulAccMontgomeryCached(p, pkpv.vec[i], row, skpv, skpvCache)
+    polyToMont(pkpv.vec[i])
+    i = i + 1
   polyvecAdd(p, pkpv, pkpv, e)
   polyvecReduce(p, pkpv)
   packSkInto(sk, p, skpv)
@@ -297,7 +285,7 @@ proc indcpaEncInto*(p: MlKemParams, ct: var openArray[byte], m, pk, coins: openA
     pkpv {.noinit.}: PolyVec
     seed {.noinit.}: array[mlkemSymBytes, byte]
     k {.noinit.}: Poly
-    at {.noinit.}: PolyMatrix
+    row {.noinit.}: PolyVec
     sp {.noinit.}: PolyVec
     ep {.noinit.}: PolyVec
     b {.noinit.}: PolyVec
@@ -306,6 +294,7 @@ proc indcpaEncInto*(p: MlKemParams, ct: var openArray[byte], m, pk, coins: openA
     spCache {.noinit.}: PolyVecMulCache
     nonce: byte = 0
     i: int = 0
+  requireMlKemRank(p)
   if m.len != mlkemSymBytes:
     raise newException(ValueError, "ML-KEM message must be 32 bytes")
   if pk.len != p.indcpaPublicKeyBytes:
@@ -316,7 +305,6 @@ proc indcpaEncInto*(p: MlKemParams, ct: var openArray[byte], m, pk, coins: openA
     raise newException(ValueError, "invalid ML-KEM ciphertext length")
   unpackPkInto(p, pkpv, seed, pk)
   polyFromMsg(k, m)
-  genMatrix(p, at, seed, true)
   nonce = 0'u8
   i = 0
   while i < p.k:
@@ -331,24 +319,12 @@ proc indcpaEncInto*(p: MlKemParams, ct: var openArray[byte], m, pk, coins: openA
   polyGetNoiseEta2Into(p, epp, coins, nonce)
   polyvecNtt(p, sp)
   polyvecMulCacheCompute(p, spCache, sp)
-  case p.k
-  of 2:
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[0], at[0], sp, spCache)
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[1], at[1], sp, spCache)
-  of 3:
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[0], at[0], sp, spCache)
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[1], at[1], sp, spCache)
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[2], at[2], sp, spCache)
-  of 4:
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[0], at[0], sp, spCache)
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[1], at[1], sp, spCache)
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[2], at[2], sp, spCache)
-    polyvecBaseMulAccMontgomeryCached(p, b.vec[3], at[3], sp, spCache)
-  else:
-    i = 0
-    while i < p.k:
-      polyvecBaseMulAccMontgomeryCached(p, b.vec[i], at[i], sp, spCache)
-      i = i + 1
+  i = 0
+  while i < p.k:
+    otterSpan("mlkem.genMatrix"):
+      genMatrixRow(p, row, seed, i, true)
+    polyvecBaseMulAccMontgomeryCached(p, b.vec[i], row, sp, spCache)
+    i = i + 1
   polyvecBaseMulAccMontgomeryCached(p, v, pkpv, sp, spCache)
   polyvecInvNttToMont(p, b)
   polyInvNttToMont(v)
@@ -380,6 +356,7 @@ proc indcpaDecInto*(p: MlKemParams, m: var openArray[byte], ct, sk: openArray[by
     skpv {.noinit.}: PolyVec
     mp {.noinit.}: Poly
     bCache {.noinit.}: PolyVecMulCache
+  requireMlKemRank(p)
   if ct.len != p.indcpaBytes:
     raise newException(ValueError, "invalid ML-KEM ciphertext length")
   if sk.len != p.indcpaSecretKeyBytes:
