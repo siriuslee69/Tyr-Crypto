@@ -210,7 +210,7 @@ when defined(amd64) or defined(i386) or defined(neon) or defined(arm64) or defin
       secureClearPod(prefix)
       secureClearPod(running)
       secureClearPod(invAll)
-    feCopy(prefix[0], zs[0])
+    prefix[0] = zs[0]
     lane = 1
     while lane < L:
       feMul(prefix[lane], prefix[lane - 1], zs[lane])
@@ -220,9 +220,9 @@ when defined(amd64) or defined(i386) or defined(neon) or defined(arm64) or defin
     while lane > 0:
       feMul(outInv[lane], invAll, prefix[lane - 1])
       feMul(running, invAll, zs[lane])
-      feCopy(invAll, running)
+      invAll = running
       dec lane
-    feCopy(outInv[0], invAll)
+    outInv[0] = invAll
 
   ## Reference: [RFC-7748] sections 5-6, X25519 and Diffie-Hellman; implementation support for the family algorithms for `x25519ScalarmultBatchRaw`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
   proc x25519ScalarmultBatchRaw*[T: SimdU64](outShared: var array[lanesU64[T](), X25519Bytes32],
@@ -324,7 +324,7 @@ when defined(amd64) or defined(i386) or defined(neon) or defined(arm64) or defin
         lane = 0
         while lane < lanes:
           feMul(affine, x2Fields[lane], invZ[lane])
-          feToBytes(outShared[lane], affine)
+          outShared[lane] = feToBytes(affine)
           result[lane] = not isAllZero(outShared[lane])
           inc lane
 

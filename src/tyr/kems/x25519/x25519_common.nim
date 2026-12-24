@@ -2,6 +2,7 @@
 ## X25519 Common <- shared helpers for the custom Curve25519 port
 ## -------------------------------------------------------------
 
+import ../../helpers/field25519
 import ../../helpers/secure_memory
 
 import ../../hashes/blake3
@@ -12,7 +13,7 @@ const
 
 type
   X25519Bytes32* = array[x25519KeyBytes, byte]
-  X25519Field* = array[5, uint64]
+  X25519Field* = Field25519
   X25519TyrKeypair* = object
     publicKey*: seq[byte]
     secretKey*: seq[byte]

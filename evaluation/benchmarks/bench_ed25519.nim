@@ -4,9 +4,9 @@ import ../../src/tyr/signatures/ed25519 as customEd25519
 
 const
   corpusLen = 8
-  keyIterations = 32
-  signIterations = 32
-  verifyIterations = 16
+  keyIterations = 4000
+  signIterations = 2000
+  verifyIterations = 1000
 
 type
   BenchRow = object
