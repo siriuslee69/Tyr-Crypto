@@ -1,4 +1,35 @@
-Commit Message: HQC multiplies with the processor's own carry-less multiply
+Commit Message: tools/kem_params.nim: failure rate and strength of any KEM parameter set
+
+## 2026-12-24 Larger key exchanges (TODO "Larger key exchanges", steps 1 and 2)
+
+Step 1 done: `nim c -r -d:release tools/kem_params.nim` (2 s). It reproduces the papers:
+
+```text
+  set             failure: tool / paper     strength beta: tool / paper
+  FrodoKEM-1344   2^-252.5 / 2^-252.5        934 / -
+  ML-KEM-1024     2^-175.2 / 2^-174.8        874 / 873
+  FireSaber       2^-165.3 / 2^-165          891 / 890 (260 bits / 0.292)
+```
+
+Step 2, the choices (rule: failure no worse than the official top set of the family):
+
+```text
+  set            change from the top official set          failure    beta   key / ct bytes
+  Frodo-2688     n x2, noise sigma 1.429 -> 1.20            2^-261     2020   43,024 / ~43,100
+  Frodo-5376     n x4, sigma -> 1.00                        2^-275     4261   86,032 / ~86,200
+  ML-KEM k=8     rank x2, eta 2/2 -> 1/1, du 11, dv 5       2^-307     1761   3,104 / 2,976
+  ML-KEM k=16    rank x4, eta 1/1, du 12 (new), dv 5        2^-216     3785   6,176 / 6,304
+  Saber l=8      rank x2, mu 6 -> 2, eT 6                   2^-252     1811   2,592 / 2,752
+  Saber l=16     rank x4, mu 4, eT 6, eP 10 -> 11 (new)     2^-231     3802   5,664 / 5,824
+  NTRU-1229      official set                               (paper)      -     -
+```
+
+Why the noise shrinks: a larger rank adds more noise terms per number, so each must be smaller to
+keep failures as rare. The larger dimension more than makes up for it (beta about doubles).
+What this does NOT give: more than 256 bits. The shared secret is 256 bits and the Frodo matrix
+seed 128 bits, so the extra lattice strength is margin against better lattice attacks, not a
+higher level. Every set but NTRU-1229 is our own: no outside test values exist.
+"(new)": the code has no such width yet (ML-KEM packs du 10/11 only, Saber has one eP for all).
 
 ## 2026-12-24 Handshakes: Ed25519, X25519, ChaCha20, Poly1305, HQC
 
