@@ -74,5 +74,8 @@ proc medianNs(b: int): float {.role: other, testKind: tkBenchmark,
   result = T[T.len div 2]
 
 when isMainModule:
+  ## One round for nothing: a processor that just woke up is slower, and the
+  ## first line would look like a leak.
+  discard medianNs(sizes[0])
   for b in sizes:
     echo &"bits {b:3}: median {medianNs(b) / 1e6:7.3f} ms"
