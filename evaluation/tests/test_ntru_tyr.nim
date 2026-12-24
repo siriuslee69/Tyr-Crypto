@@ -188,6 +188,7 @@ suite "ntru tyr":
     runNtruRoundtripCase(custom_ntru.ntruHps2048677, 13, 63)
     runNtruRoundtripCase(custom_ntru.ntruHps4096821, 17, 67)
     runNtruRoundtripCase(custom_ntru.ntruHrss701, 19, 69)
+    runNtruRoundtripCase(custom_ntru.ntruHps40961229, 23, 73)
 
   test "invalid NTRU ciphertext uses deterministic implicit rejection":
     var
@@ -284,6 +285,40 @@ suite "ntru tyr":
       runNtruKatCase(custom_ntru.ntruHps2048677)
       runNtruKatCase(custom_ntru.ntruHps4096821)
       runNtruKatCase(custom_ntru.ntruHrss701)
+      runNtruKatCase(custom_ntru.ntruHps40961229)
+
+  # {.testKind: tkEdgeCase, covers: "ntruTyrDecaps".}
+  test "tampered NTRU-HPS-4096-1229 ciphertext triggers deterministic implicit rejection":
+    var
+      v = custom_ntru.ntruHps40961229
+      p: custom_ntru.NtruParams = custom_ntru.ntruParamsTable[v]
+      keySeed: seq[byte] = newSeq[byte](pqc.pqKatSeedBytes)
+      encSeed: seq[byte] = newSeq[byte](pqc.pqKatSeedBytes)
+      kp: custom_ntru.NtruTyrKeypair = default(custom_ntru.NtruTyrKeypair)
+      env: custom_ntru.NtruTyrCipher = default(custom_ntru.NtruTyrCipher)
+      bad: seq[byte] = @[]
+      ss0: seq[byte] = @[]
+      ss1: seq[byte] = @[]
+    fillNtruSeed(keySeed, 131)
+    fillNtruSeed(encSeed, 179)
+    kp = custom_ntru.ntruTyrKeypairDerand(v, keySeed, custom_ntru.ntruClean)
+    env = custom_ntru.ntruTyrEncapsDerand(v, kp.publicKey, encSeed,
+      custom_ntru.ntruClean)
+    expect ValueError:
+      discard custom_ntru.ntruTyrDecaps(v, kp.secretKey,
+        newSeq[byte](p.ciphertextBytes - 1), custom_ntru.ntruClean)
+    for at in [0, p.ciphertextBytes div 2, p.ciphertextBytes - 1]:
+      bad = env.ciphertext
+      bad[at] = bad[at] xor 1'u8
+      ss0 = custom_ntru.ntruTyrDecaps(v, kp.secretKey, bad, custom_ntru.ntruClean)
+      ss1 = custom_ntru.ntruTyrDecaps(v, kp.secretKey, bad, custom_ntru.ntruClean)
+      check ss0.len == p.sharedSecretBytes
+      check ss0 == ss1
+      check ss0 != env.sharedSecret
+    secureClearBytes(keySeed)
+    secureClearBytes(encSeed)
+    secureClearBytes(ss0)
+    secureClearBytes(ss1)
 
   when custom_ntru.ntruAvx2Build:
     test "AVX2 NTRU transcripts match clean transcripts":
@@ -291,6 +326,7 @@ suite "ntru tyr":
       runNtruAvx2ParityCase(custom_ntru.ntruHps2048677)
       runNtruAvx2ParityCase(custom_ntru.ntruHps4096821)
       runNtruAvx2ParityCase(custom_ntru.ntruHrss701)
+      runNtruAvx2ParityCase(custom_ntru.ntruHps40961229)
   elif defined(avx2):
     test "AVX2 NTRU backend is disabled on this platform":
       checkpoint("PQClean NTRU AVX2 assembly is enabled only on x86_64 Linux/Darwin")

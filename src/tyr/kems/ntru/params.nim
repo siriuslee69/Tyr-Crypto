@@ -8,7 +8,8 @@ type
     ntruHps2048509,
     ntruHps2048677,
     ntruHps4096821,
-    ntruHrss701
+    ntruHrss701,
+    ntruHps40961229 ## Official NIST Round-3 parameter set (n = 1229, q = 4096)
 
   ## Compatibility/reporting label; arithmetic is selected at compile time.
   NtruBackend* = enum
@@ -43,7 +44,7 @@ const
   ntruSharedSecretBytes* = 32
   ntruSeedBytes* = 32
   ntruPrfKeyBytes* = 32
-  ntruMaxN* = 821
+  ntruMaxN* = 1229
   ntruAvx2Build* =
     when defined(avx2):
       true
@@ -142,6 +143,28 @@ const
       publicKeyBytes: 1138,
       secretKeyBytes: 1450,
       ciphertextBytes: 1138,
+      sharedSecretBytes: ntruSharedSecretBytes
+    ),
+    ntruHps40961229: NtruParams(
+      name: "ntruhps40961229",
+      katName: "NTRU-HPS-4096-1229",
+      n: 1229,
+      logQ: 12,
+      hps: true,
+      weight: 510,
+      sampleIidBytes: 1228,
+      sampleFtBytes: 4605,
+      sampleFgBytes: 5833,
+      sampleRmBytes: 5833,
+      packDeg: 1228,
+      packTrinaryBytes: 246,
+      owcpaMsgBytes: 492,
+      owcpaPublicKeyBytes: 1842,
+      owcpaSecretKeyBytes: 2334,
+      owcpaBytes: 1842,
+      publicKeyBytes: 1842,
+      secretKeyBytes: 2366,
+      ciphertextBytes: 1842,
       sharedSecretBytes: ntruSharedSecretBytes
     )
   ]
