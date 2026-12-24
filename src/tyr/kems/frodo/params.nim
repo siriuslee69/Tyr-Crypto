@@ -21,6 +21,10 @@ type
     frodo976shake
     frodo1344aes
     frodo1344shake
+    frodo2688aes     ## Tyr's own: twice the dimension of 1344 (below)
+    frodo2688shake
+    frodo5376aes     ## Tyr's own: four times the dimension of 1344
+    frodo5376shake
 
   ## Fixed parameter record for one FrodoKEM family member.
   FrodoParams* = object
@@ -185,14 +189,110 @@ proc buildFrodo1344Shake(): FrodoParams =
       0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
   )
 
+## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
+## 2688 = 1344 x 2; q, nbar = 8 and 4 bits per number as in 1344. The noise is a
+## rounded Gaussian of spread 1.20 (1344: 1.429), so that decryption fails no more often than
+## in 1344: 2^-261.2 against 2^-252.5. Strength (primal attack, core-SVP): beta 2020
+## against 934. Both come from tools/kem_params.nim; docs/research/larger_kems.md says why.
+proc buildFrodo2688Aes(): FrodoParams =
+  result = buildFrodoParams(
+    "frodo2688aes",
+    2688,
+    16,
+    4,
+    6,
+    43024,
+    86096,
+    43136,
+    32,
+    fxShake256,
+    fmgAes128,
+    [10893'u16, 26289'u16, 31722'u16, 32679'u16, 32763'u16, 32767'u16,
+      0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
+  )
+
+## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
+## 2688 = 1344 x 2; q, nbar = 8 and 4 bits per number as in 1344. The noise is a
+## rounded Gaussian of spread 1.20 (1344: 1.429), so that decryption fails no more often than
+## in 1344: 2^-261.2 against 2^-252.5. Strength (primal attack, core-SVP): beta 2020
+## against 934. Both come from tools/kem_params.nim; docs/research/larger_kems.md says why.
+proc buildFrodo2688Shake(): FrodoParams =
+  result = buildFrodoParams(
+    "frodo2688shake",
+    2688,
+    16,
+    4,
+    6,
+    43024,
+    86096,
+    43136,
+    32,
+    fxShake256,
+    fmgShake128,
+    [10893'u16, 26289'u16, 31722'u16, 32679'u16, 32763'u16, 32767'u16,
+      0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
+  )
+
+## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
+## 5376 = 1344 x 4; q, nbar = 8 and 4 bits per number as in 1344. The noise is a
+## rounded Gaussian of spread 1.00 (1344: 1.429), so that decryption fails no more often than
+## in 1344: 2^-275.0 against 2^-252.5. Strength (primal attack, core-SVP): beta 4261
+## against 934. Both come from tools/kem_params.nim; docs/research/larger_kems.md says why.
+proc buildFrodo5376Aes(): FrodoParams =
+  result = buildFrodoParams(
+    "frodo5376aes",
+    5376,
+    16,
+    4,
+    5,
+    86032,
+    172112,
+    86144,
+    32,
+    fxShake256,
+    fmgAes128,
+    [13072'u16, 28929'u16, 32468'u16, 32758'u16, 32767'u16,
+      0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
+  )
+
+## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
+## 5376 = 1344 x 4; q, nbar = 8 and 4 bits per number as in 1344. The noise is a
+## rounded Gaussian of spread 1.00 (1344: 1.429), so that decryption fails no more often than
+## in 1344: 2^-275.0 against 2^-252.5. Strength (primal attack, core-SVP): beta 4261
+## against 934. Both come from tools/kem_params.nim; docs/research/larger_kems.md says why.
+proc buildFrodo5376Shake(): FrodoParams =
+  result = buildFrodoParams(
+    "frodo5376shake",
+    5376,
+    16,
+    4,
+    5,
+    86032,
+    172112,
+    86144,
+    32,
+    fxShake256,
+    fmgShake128,
+    [13072'u16, 28929'u16, 32468'u16, 32758'u16, 32767'u16,
+      0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
+  )
+
 const frodoParamsTable*: array[FrodoVariant, FrodoParams] = [
   frodo640aes: buildFrodo640Aes(),
   frodo640shake: buildFrodo640Shake(),
   frodo976aes: buildFrodo976Aes(),
   frodo976shake: buildFrodo976Shake(),
   frodo1344aes: buildFrodo1344Aes(),
-  frodo1344shake: buildFrodo1344Shake()
+  frodo1344shake: buildFrodo1344Shake(),
+  frodo2688aes: buildFrodo2688Aes(),
+  frodo2688shake: buildFrodo2688Shake(),
+  frodo5376aes: buildFrodo5376Aes(),
+  frodo5376shake: buildFrodo5376Shake()
 ]
+
+const
+  frodoStandard*: set[FrodoVariant] = {frodo640aes .. frodo1344shake}
+    ## the sets of the FrodoKEM standard; the rest are Tyr's own
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; parameter-set tables for `params`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc params*(v: FrodoVariant): FrodoParams {.inline.} =

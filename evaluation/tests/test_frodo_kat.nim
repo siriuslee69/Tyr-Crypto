@@ -24,7 +24,7 @@ import ./kem_kat_support
 import ../../src/tyr/kems/frodo as custom_frodo
 
 const
-  frodoKatNames: array[custom_frodo.FrodoVariant, string] = [
+  frodoKatNames: array[custom_frodo.frodo640aes .. custom_frodo.frodo1344shake, string] = [
     custom_frodo.frodo640aes: "eFrodoKEM-640-AES",
     custom_frodo.frodo640shake: "eFrodoKEM-640-SHAKE",
     custom_frodo.frodo976aes: "eFrodoKEM-976-AES",
@@ -54,7 +54,7 @@ proc frodoKatTranscript(v: custom_frodo.FrodoVariant): string {.role: {orchestra
   check custom_frodo.frodoTyrDecaps(v, kp.secretKey, env.ciphertext) == env.sharedSecret
 
 suite "frodo kat":
-  for v in custom_frodo.FrodoVariant:
+  for v in custom_frodo.frodo640aes .. custom_frodo.frodo1344shake:
     # {.testKind: tkRegression, covers: "frodoTyrKeypairDerand, frodoTyrEncapsDerand, frodoTyrDecaps".}
     test frodoKatNames[v] & " single KAT hash matches the published corpus":
       check kemKatTranscriptHash(frodoKatTranscript(v)) == kemKatExpectedHash(frodoKatNames[v])
