@@ -1,4 +1,14 @@
-Commit Message: Declare the recursive HQC radix conversion GC safe
+Commit Message: Note three crypto findings from the 2026-12 literature check, with a P-256 timing probe
+
+## 2026-12-24 checked against 2026 papers and advisories
+
+Read the 2026 ePrint papers, CVEs and advisories for every family Tyr carries. Three findings went to
+agents/TODO.md: P-256 signing leaks the nonce length through timing (measured with the new
+`evaluation/benchmarks/evaluate_p256_ladder_leakage.nim`: 1.50 ms at 256 bits, 0.80 ms at 128 bits); HQC is one
+specification behind (2026-10-12, v5.1); the HQC and BIKE masks lack `ctBarrier` (GCC -O3 output checked clean).
+Checked and fine: ML-KEM compares the whole ciphertext (CVE-2026-10097/6330 class), ML-DSA hints stay strictly
+increasing (CVE-2026-24850 class), Ed25519 rejects small-order keys, X25519 rejects small-order points, FrodoKEM
+already has the CVE-2026-44519 barrier.
 
 ## 2026-12-12 Plan
 
