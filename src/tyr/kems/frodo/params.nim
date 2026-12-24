@@ -189,12 +189,12 @@ proc buildFrodo1344Shake(): FrodoParams =
       0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
   )
 
-## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own larger set `buildFrodo2688Aes` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 ## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
 ## 2688 = 1344 x 2; q, nbar = 8 and 4 bits per number as in 1344. The noise is a
 ## rounded Gaussian of spread 1.20 (1344: 1.429), so that decryption fails no more often than
 ## in 1344: 2^-261.2 against 2^-252.5. Strength (primal attack, core-SVP): beta 2020
 ## against 934. Both come from tools/kem_params.nim; docs/research/larger_kems.md says why.
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own larger set `buildFrodo2688Aes` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc buildFrodo2688Aes(): FrodoParams =
   result = buildFrodoParams(
     "frodo2688aes",
@@ -212,12 +212,12 @@ proc buildFrodo2688Aes(): FrodoParams =
       0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
   )
 
-## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own larger set `buildFrodo2688Shake` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 ## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
 ## 2688 = 1344 x 2; q, nbar = 8 and 4 bits per number as in 1344. The noise is a
 ## rounded Gaussian of spread 1.20 (1344: 1.429), so that decryption fails no more often than
 ## in 1344: 2^-261.2 against 2^-252.5. Strength (primal attack, core-SVP): beta 2020
 ## against 934. Both come from tools/kem_params.nim; docs/research/larger_kems.md says why.
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own larger set `buildFrodo2688Shake` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc buildFrodo2688Shake(): FrodoParams =
   result = buildFrodoParams(
     "frodo2688shake",
@@ -235,12 +235,12 @@ proc buildFrodo2688Shake(): FrodoParams =
       0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
   )
 
-## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own larger set `buildFrodo5376Aes` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 ## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
 ## 5376 = 1344 x 4; q, nbar = 8 and 4 bits per number as in 1344. The noise is a
 ## rounded Gaussian of spread 1.00 (1344: 1.429), so that decryption fails no more often than
 ## in 1344: 2^-275.0 against 2^-252.5. Strength (primal attack, core-SVP): beta 4261
 ## against 934. Both come from tools/kem_params.nim; docs/research/larger_kems.md says why.
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own larger set `buildFrodo5376Aes` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc buildFrodo5376Aes(): FrodoParams =
   result = buildFrodoParams(
     "frodo5376aes",
@@ -258,12 +258,12 @@ proc buildFrodo5376Aes(): FrodoParams =
       0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
   )
 
-## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own larger set `buildFrodo5376Shake` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 ## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
 ## 5376 = 1344 x 4; q, nbar = 8 and 4 bits per number as in 1344. The noise is a
 ## rounded Gaussian of spread 1.00 (1344: 1.429), so that decryption fails no more often than
 ## in 1344: 2^-275.0 against 2^-252.5. Strength (primal attack, core-SVP): beta 4261
 ## against 934. Both come from tools/kem_params.nim; docs/research/larger_kems.md says why.
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own larger set `buildFrodo5376Shake` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc buildFrodo5376Shake(): FrodoParams =
   result = buildFrodoParams(
     "frodo5376shake",

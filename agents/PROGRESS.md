@@ -1,35 +1,48 @@
-Commit Message: tools/kem_params.nim: failure rate and strength of any KEM parameter set
+Commit Message: Larger KEMs: docs/research/larger_kems.md, benchmark, ALGORITHMS.md, PROGRESS/TODO
 
-## 2026-12-24 Larger key exchanges (TODO "Larger key exchanges", steps 1 and 2)
+## 2026-12-24 Larger key exchanges (TODO "Larger key exchanges", steps 1–6 done)
 
-Step 1 done: `nim c -r -d:release tools/kem_params.nim` (2 s). It reproduces the papers:
+Steps 1–6 are complete; step 7 (whether to expose any of them in Bifrost with new wire IDs) awaits
+a user decision (`agents/TODO.md`). Full write-up and reasoning live in `docs/research/larger_kems.md`.
 
-```text
-  set             failure: tool / paper     strength beta: tool / paper
-  FrodoKEM-1344   2^-252.5 / 2^-252.5        934 / -
-  ML-KEM-1024     2^-175.2 / 2^-174.8        874 / 873
-  FireSaber       2^-165.3 / 2^-165          891 / 890 (260 bits / 0.292)
-```
+Step 1 (`tools/kem_params.nim`, ~2 s): reproduces all nine official Frodo, ML-KEM, and Saber
+failure rates within 1.2 bits and primal core-SVP `beta` within 1.
 
-Step 2, the choices (rule: failure no worse than the official top set of the family):
+Steps 2–6 implemented, tested (native AVX2+AES-NI, SSE2, scalar, rank-capped builds, ARM64/NEON
+`nim check`), and timed (`evaluation/benchmarks/bench_larger_kems.nim`, one core, `-d:release`):
 
 ```text
-  set            change from the top official set          failure    beta   key / ct bytes
-  Frodo-2688     n x2, noise sigma 1.429 -> 1.20            2^-261     2020   43,024 / ~43,100
-  Frodo-5376     n x4, sigma -> 1.00                        2^-275     4261   86,032 / ~86,200
-  ML-KEM k=8     rank x2, eta 2/2 -> 1/1, du 11, dv 5       2^-307     1761   3,104 / 2,976
-  ML-KEM k=16    rank x4, eta 1/1, du 12 (new), dv 5        2^-216     3785   6,176 / 6,304
-  Saber l=8      rank x2, mu 6 -> 2, eT 6                   2^-252     1811   2,592 / 2,752
-  Saber l=16     rank x4, mu 4, eT 6, eP 10 -> 11 (new)     2^-231     3802   5,664 / 5,824
-  NTRU-1229      official set                               (paper)      -     -
+  variant               status     params vs top official            failure    beta   pk / ct B        native     scalar
+  ────────────────────  ─────────  ────────────────────────────────  ─────────  ─────  ───────────────  ─────────  ─────────
+  frodo2688{aes,shake}  Tyr's own  n=2688 (2x), sigma=1.20           2^-261.2   2020   43,024 / 43,136  11.0 / 73.6 ms   271 / 111 ms
+  frodo5376{aes,shake}  Tyr's own  n=5376 (4x), sigma=1.00           2^-275.0   4261   86,032 / 86,144  49.5 / 296 ms   1082 / 442 ms
+  ntruHps40961229       official   n=1229, q=4096, weight=510        0 (exact)      -   1,842 / 1,842    3.53 ms     5.48 ms
+  mlkem2048             Tyr's own  k=8  (2x), eta=1/1, du=11, dv=5   2^-307.2   1761   3,104 / 2,976    0.370 ms    0.479 ms
+  mlkem4096             Tyr's own  k=16 (4x), eta=1/1, du=12, dv=5   2^-215.6   3785   6,176 / 6,304    1.31 ms     1.59 ms
+  saber8                Tyr's own  l=8  (2x), mu=2, eT=6, eP=10      2^-251.8   1811   2,592 / 2,752    0.761 ms    0.597 ms
+  saber16               Tyr's own  l=16 (4x), mu=4, eT=6, eP=11      2^-230.5   3802   5,664 / 5,824    2.75 ms     2.17 ms
 ```
 
-Why the noise shrinks: a larger rank adds more noise terms per number, so each must be smaller to
-keep failures as rare. The larger dimension more than makes up for it (beta about doubles).
-What this does NOT give: more than 256 bits. The shared secret is 256 bits and the Frodo matrix
-seed 128 bits, so the extra lattice strength is margin against better lattice attacks, not a
-higher level. Every set but NTRU-1229 is our own: no outside test values exist.
-"(new)": the code has no such width yet (ML-KEM packs du 10/11 only, Saber has one eP for all).
+Implementation notes:
+- **Frodo (`src/tyr/kems/frodo/params.nim`):** `frodo2688aes`, `frodo2688shake`, `frodo5376aes`,
+  `frodo5376shake`, plus `frodoStandard`. Pinned SHA-256 vectors and tamper tests in
+  `evaluation/tests/test_frodo_large.nim`.
+- **NTRU (`src/tyr/kems/ntru/params.nim`):** `ntruHps40961229` with `ntruMaxN = 1229`. All pure-Nim
+  multipliers (AVX2 16-lane, SSE2/NEON 8-lane, scalar Toom-4 + K2) already take `p.n` at runtime.
+  Matched the official `NTRU-HPS-4096-1229` KAT hash already present in
+  `submodules/liboqs/tests/KATs/kem/kats.json` (`89fee43b0809...`), so no download was needed.
+- **ML-KEM (`src/tyr/kems/mlkem/`):** `mlkem2048` and `mlkem4096`, `mlkemStandard`,
+  `-d:mlkemMaxK` (default 16, valid 2..16) with `mlkemVariantBuilt` / `requireMlKemRank`, `cbd1`
+  for `eta = 1`, `du = 12` (uncompressed 12-bit mod q), SIMD general-rank `polyvecBaseMulAccGeneral`,
+  row-streamed `A` in `indcpaKeypairInto`/`indcpaEncInto` (saves 128 KB stack), dynamic `cmp`
+  buffer in `mlkemTyrTryDecaps`. Pinned vectors/tamper/rank-cap tests in `evaluation/tests/test_mlkem_large.nim`.
+- **Saber (`src/tyr/kems/saber/`):** `saber8` and `saber16`, `saberStandard`, `-d:saberMaxRank`
+  (default 16 in `params.nim` and `configs/default.toml`, valid 2..16; `iot.toml` stays 2),
+  per-variant `ep` (10 or 11) and `polyCompressedBytes`, `mu = 2` and `mu = 4` in `cbd`, heap
+  allocation for `A` and XOF buffers when `saberMaxRank > 4` (stack-only preserved for `<= 4`).
+  Pinned vectors/tamper/rank-cap tests in `evaluation/tests/test_saber_large.nim`.
+- What this does NOT give: more than 256 bits of overall security (shared secret and FO hashes stay
+  256 bits, Frodo `seedA` stays 128 bits); only `ntruHps40961229` is an official standard set.
 
 ## 2026-12-24 Handshakes: Ed25519, X25519, ChaCha20, Poly1305, HQC
 

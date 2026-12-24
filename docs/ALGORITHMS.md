@@ -42,6 +42,10 @@ All symmetric primitives are **pure Nim** implementations under `src/tyr/ciphers
 | ML-KEM-512 | 1 | 800 | 1,632 | 768 | 32 |
 | ML-KEM-768 | 3 | 1,184 | 2,400 | 1,088 | 32 |
 | ML-KEM-1024 | 5 | 1,568 | 3,168 | 1,568 | 32 |
+| mlkem2048 *(Tyr's own, k=8)* | — | 3,104 | 6,240 | 2,976 | 32 |
+| mlkem4096 *(Tyr's own, k=16)* | — | 6,176 | 12,384 | 6,304 | 32 |
+
+- **Larger sets:** `mlkem2048` and `mlkem4096` are Tyr's own (outside `mlkemStandard`, not FIPS 203); see [docs/research/larger_kems.md](research/larger_kems.md) for failure rates, `beta`, and timings. `-d:mlkemMaxK=4` caps array sizes to the FIPS 203 sets.
 
 - **Security foundation:** Module-LWE
 - **NTT:** Scalar + optional SSE2/AVX2
@@ -91,6 +95,12 @@ ss = SHA3-256( ssM | ssX | ctX | pkX | 5c 2e 2f 2f 5e 5c )
 | Frodo-976-SHAKE | 3 | 15,632 | 31,296 | 15,744 | 24 |
 | Frodo-1344-AES | 5 | 21,520 | 43,088 | 21,632 | 32 |
 | Frodo-1344-SHAKE | 5 | 21,520 | 43,088 | 21,632 | 32 |
+| Frodo-2688-AES *(Tyr's own)* | — | 43,024 | 86,096 | 43,136 | 32 |
+| Frodo-2688-SHAKE *(Tyr's own)* | — | 43,024 | 86,096 | 43,136 | 32 |
+| Frodo-5376-AES *(Tyr's own)* | — | 86,032 | 172,112 | 86,144 | 32 |
+| Frodo-5376-SHAKE *(Tyr's own)* | — | 86,032 | 172,112 | 86,144 | 32 |
+
+- **Larger sets:** `frodo2688*` and `frodo5376*` are Tyr's own (outside `frodoStandard`, not part of the FrodoKEM standard); see [docs/research/larger_kems.md](research/larger_kems.md).
 
 - **Security foundation:** Standard LWE (no structured lattice)
 - **Largest bandwidth** of all KEMs here, but **most conservative** hardness assumption
@@ -142,6 +152,7 @@ ss = SHA3-256( ssM | ssX | ctX | pkX | 5c 2e 2f 2f 5e 5c )
 | NTRU-HPS-2048-677 | 3 | 930 | 1,234 | 930 | 32 |
 | NTRU-HPS-4096-821 | 5 | 1,230 | 1,590 | 1,230 | 32 |
 | NTRU-HRSS-701 | 3 | 1,138 | 1,450 | 1,138 | 32 |
+| NTRU-HPS-4096-1229 | 5+ (Round 3) | 1,842 | 2,366 | 1,842 | 32 |
 
 - **Security foundation:** NTRU (ring LWE variant)
 - **Polynomial mul:** AVX2 uses 16-lane cyclic rows and SSE2/NEON use 8-lane rows automatically; scalar builds use Toom-4 + 2-level Karatsuba (K2)
@@ -159,6 +170,10 @@ ss = SHA3-256( ssM | ssX | ctX | pkX | 5c 2e 2f 2f 5e 5c )
 | LightSaber | 1 | 672 | 1,568 | 736 | 32 |
 | Saber | 3 | 992 | 2,304 | 1,088 | 32 |
 | FireSaber | 5 | 1,312 | 3,040 | 1,472 | 32 |
+| Saber-8 *(Tyr's own, l=8)* | — | 2,592 | 5,984 | 2,752 | 32 |
+| Saber-16 *(Tyr's own, l=16)* | — | 5,664 | 12,384 | 5,824 | 32 |
+
+- **Larger sets:** `saber8` and `saber16` are Tyr's own (outside `saberStandard`); see [docs/research/larger_kems.md](research/larger_kems.md). `-d:saberMaxRank=2..4` caps stack-only arrays for constrained targets (`iot.toml` uses `2`).
 
 - **Security foundation:** Module-LWR (learning with rounding)
 - **Polynomial mul:** Scalar temp/reduce schoolbook; AVX2 uses 16 coefficient lanes and NEON uses 8 coefficient lanes for fixed-schedule negacyclic schoolbook multiplication
