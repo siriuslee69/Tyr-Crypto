@@ -11,18 +11,21 @@
 ##   a fixed seed gives the bytes it gave on 2026-12-24       pinned
 ##   the noise table is the one tools/kem_params.nim chose    noise
 
-import std/[sha1, unittest]
+import std/[strutils, unittest]
 
 import runePragmas
 import ../../src/tyr/kems/frodo as custom_frodo
+import ../../src/tyr/hashes/sha256
 
 const
   largeSets = [custom_frodo.frodo2688aes, custom_frodo.frodo2688shake,
     custom_frodo.frodo5376aes, custom_frodo.frodo5376shake]
   pinned: array[custom_frodo.frodo2688aes .. custom_frodo.frodo5376shake, string] = [
-    "", "", "", ""]
-    ## SHA-1 of pk | ct | ss for the seeds of `fixedRun`, taken on 2026-12-24.
-    ## SHA-1 only names the bytes here; nothing is protected by it.
+    "36a93fc022f6f63314bc27255d43431a554eaee8a07994f8b51b206c805beb7a",
+    "268241e25b6a6c767f46edd753ef6d57f76c3c64f00004606960d48aabf30f7d",
+    "acc575b85cd1b7136d522f35715542f15f8d0c4c3d24689a462074d76f8c6ac9",
+    "3f2c042d6a9b7d9da96f976078ea90f213aab008370c13908a2e64b05e8fe49d"]
+    ## SHA-256 of pk | ct | ss for the seeds of `fixedRun`, taken on 2026-12-24.
 
 proc filled(n, base: int): seq[byte] {.role: helper.} =
   ## n/base: n bytes counting up from base.
@@ -30,11 +33,16 @@ proc filled(n, base: int): seq[byte] {.role: helper.} =
   for i in 0 ..< n:
     result[i] = byte((base + i) mod 256)
 
+proc fingerprint(A: openArray[byte]): string {.role: helper.} =
+  ## A: bytes -> their SHA-256, as lowercase hex.
+  for b in sha256Hash(A):
+    result.add(toHex(b, 2).toLowerAscii())
+
 proc fixedRun(v: custom_frodo.FrodoVariant): tuple[kp: custom_frodo.FrodoTyrKeypair,
     env: custom_frodo.FrodoTyrCipher] {.role: orchestrator.} =
   ## v: one set, run with fixed randomness.
   var
-    p: custom_frodo.FrodoParams = custom_frodo.params(v)
+    p: custom_frodo.FrodoParams = params(v)
   result.kp = custom_frodo.frodoTyrKeypairDerand(v, filled(p.keypairRandomBytes, 29))
   result.env = custom_frodo.frodoTyrEncapsDerand(v, result.kp.publicKey,
     filled(p.encapsRandomBytes, 93))
@@ -44,7 +52,7 @@ suite "frodo, larger sets":
   test "both ends get the same secret, in the promised sizes":
     for v in largeSets:
       var
-        p: custom_frodo.FrodoParams = custom_frodo.params(v)
+        p: custom_frodo.FrodoParams = params(v)
         r = fixedRun(v)
       checkpoint(p.name)
       check custom_frodo.frodoTyrDecaps(v, r.kp.secretKey, r.env.ciphertext) ==
@@ -70,15 +78,14 @@ suite "frodo, larger sets":
     for v in largeSets:
       var
         r = fixedRun(v)
-      checkpoint(custom_frodo.params(v).name & " " &
-        $secureHash(cast[string](r.kp.publicKey & r.env.ciphertext & r.env.sharedSecret)))
-      check $secureHash(cast[string](r.kp.publicKey & r.env.ciphertext &
-        r.env.sharedSecret)) == pinned[v]
+        f: string = fingerprint(r.kp.publicKey & r.env.ciphertext & r.env.sharedSecret)
+      checkpoint(params(v).name & " " & f)
+      check f == pinned[v]
 
   # {.testKind: tkUnit, covers: "frodoParamsTable".}
   test "the noise tables are the ones tools/kem_params.nim chose":
-    check custom_frodo.params(custom_frodo.frodo2688aes).cdfTable[0 .. 5] ==
+    check params(custom_frodo.frodo2688aes).cdfTable[0 .. 5] ==
       [10893'u16, 26289, 31722, 32679, 32763, 32767]
-    check custom_frodo.params(custom_frodo.frodo5376shake).cdfTable[0 .. 4] ==
+    check params(custom_frodo.frodo5376shake).cdfTable[0 .. 4] ==
       [13072'u16, 28929, 32468, 32758, 32767]
     check custom_frodo.frodo2688aes notin custom_frodo.frodoStandard
