@@ -1,4 +1,20 @@
-Commit Message: BLAKE3: one compression per block, eight chunks at once
+Commit Message: SHA-1 and SHA-256 use the processor's own instructions
+
+## 2026-12-24 SHA-1 and SHA-256 in hardware
+
+Found by Verdandi: every git object is hashed, and git's openssl was four times faster.
+
+```text
+  32 MB, one core, -d:release   before      now, plain way   now, SHA instructions   openssl 3.5
+  ----------------------------  ----------  ---------------  ----------------------  -----------
+  SHA-1                         719 MB/s    724 MB/s         2,782 MB/s              2,954 MB/s
+  SHA-256                       298 MB/s    396 MB/s         2,512 MB/s              2,629 MB/s
+```
+
+- `hashes/sha_cpu.nim`; asked of the CPU when the program starts (`cpuHasSha`), no build switch.
+- `-d:tyrNoCpuWays` leaves out every such instruction (AES, AVX2, SHA): for tests and for
+  measuring the plain ways.
+- Checked: `test_sha_ways` runs with and without them; the 14 test files that use either hash pass.
 
 ## 2026-12-24 BLAKE3, fast on short and on long input
 

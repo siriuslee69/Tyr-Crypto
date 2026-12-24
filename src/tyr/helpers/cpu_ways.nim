@@ -7,35 +7,50 @@
 ##
 ##   cpuHasAes    AES rounds in hardware
 ##   cpuHasAvx2   eight 32-bit numbers in one step
+##   cpuHasSha    SHA-1 and SHA-256 rounds in hardware
 ##
 ## A routine that uses them is given `codegenDecl: aesOnly` or
-## `avx2Only` (only that routine may contain the instructions) and is called
+## `avx2Only` or `shaOnly` (only that routine may contain the instructions) and is called
 ## only behind `if cpuHasAes:`.
 
 const
   cpuWaysBuilt* = (defined(amd64) or defined(i386)) and
-    (defined(gcc) or defined(clang) or defined(llvm_gcc)) and not defined(js)
+    (defined(gcc) or defined(clang) or defined(llvm_gcc)) and not defined(js) and
+    not defined(tyrNoCpuWays)
     ## The compiler can put such instructions into single routines.
+    ## -d:tyrNoCpuWays leaves them all out: for tests, and to measure the plain ways.
 
 when cpuWaysBuilt:
   const
     aesOnly* = "__attribute__((target(\"aes,sse2\"))) $# $#$#"
       ## `{.pragma: withAes, codegenDecl: aesOnly.}` in the module that needs it.
     avx2Only* = "__attribute__((target(\"avx2\"))) $# $#$#"
+    shaOnly* = "__attribute__((target(\"sha,sse4.1\"))) $# $#$#"
 
-  proc askCpu(): tuple[aes, avx2: bool] =
+  proc cpuidPage(page, sub: cuint, a, b, c, d: ptr cuint): cint {.
+    importc: "__get_cpuid_count", header: "cpuid.h".}
+
+  proc askCpu(): tuple[aes, avx2, sha: bool] =
     ## The compiler's own question; for avx2 it also asks whether the operating
-    ## system keeps the wide registers.
-    var a, b: cint = 0
+    ## system keeps the wide registers. Older compilers do not know the word "sha", so
+    ## the processor itself is asked: page 7, register b, bit 29.
+    var
+      a, b, c: cint = 0
+      ra, rb, rc, rd: cuint = 0
     {.emit: ["__builtin_cpu_init(); ", a, " = __builtin_cpu_supports(\"aes\") != 0; ",
-      b, " = __builtin_cpu_supports(\"avx2\") != 0;"].}
-    result = (a != 0, b != 0)
+      b, " = __builtin_cpu_supports(\"avx2\") != 0; ",
+      c, " = __builtin_cpu_supports(\"sse4.1\") != 0;"].}
+    if cpuidPage(7, 0, addr ra, addr rb, addr rc, addr rd) == 0:
+      rb = 0
+    result = (a != 0, b != 0, c != 0 and (rb and (1.cuint shl 29)) != 0)
 
   let
-    cpuWays: tuple[aes, avx2: bool] = askCpu()
+    cpuWays: tuple[aes, avx2, sha: bool] = askCpu()
     cpuHasAes*: bool = cpuWays.aes
     cpuHasAvx2*: bool = cpuWays.avx2
+    cpuHasSha*: bool = cpuWays.sha
 else:
   const
     cpuHasAes* = false
     cpuHasAvx2* = false
+    cpuHasSha* = false

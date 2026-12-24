@@ -11,7 +11,8 @@
 
 import std/bitops
 import runePragmas
-import ../../helpers/secure_memory
+import ../../helpers/[cpu_ways, secure_memory]
+import ../sha_cpu
 
 const
   sha1BlockBytes* = 64
@@ -83,6 +84,19 @@ proc compressSha1(S: var Sha1Context, A: openArray[byte], o: int) {.role: {math}
   S.state[3] = S.state[3] + d
   S.state[4] = S.state[4] + e
 
+proc mixBlocks(S: var Sha1Context, A: openArray[byte], o, n: int) {.role: {math}.} =
+  ## n whole blocks of A from place o on. The caller has checked that they are there.
+  var i: int = 0
+  if n == 0:
+    return
+  when cpuWaysBuilt:
+    if cpuHasSha:
+      sha1BlocksCpu(S.state, cast[ptr UncheckedArray[byte]](unsafeAddr A[o]), n)
+      return
+  while i < n:
+    compressSha1(S, A, o + i * sha1BlockBytes)
+    i = i + 1
+
 {.pop.}
 
 proc initSha1*(): Sha1Context {.role: {helper}.} =
@@ -107,11 +121,11 @@ proc updateSha1*(S: var Sha1Context, A: openArray[byte]) {.role: {math}.} =
     S.bufferLen = S.bufferLen + n
     o = n
   if S.bufferLen == sha1BlockBytes:
-    compressSha1(S, S.buffer, 0)
+    mixBlocks(S, S.buffer, 0, 1)
     S.bufferLen = 0
-  while A.len - o >= sha1BlockBytes:
-    compressSha1(S, A, o)
-    o = o + sha1BlockBytes
+  n = (A.len - o) div sha1BlockBytes
+  mixBlocks(S, A, o, n)
+  o = o + n * sha1BlockBytes
   if o < A.len:
     n = A.len - o
     copyMem(addr S.buffer[S.bufferLen], unsafeAddr A[o], n)
@@ -132,13 +146,13 @@ proc finishSha1*(S: Sha1Context): Sha1Digest {.role: {math}.} =
     T.buffer[i] = 0'u8
     i = i + 1
   if T.bufferLen >= 56:
-    compressSha1(T, T.buffer, 0)
+    mixBlocks(T, T.buffer, 0, 1)
     zeroMem(addr T.buffer[0], sha1BlockBytes)
   i = 0
   while i < 8:
     T.buffer[63 - i] = byte((bitLen shr (i * 8)) and 0xff'u64)
     i = i + 1
-  compressSha1(T, T.buffer, 0)
+  mixBlocks(T, T.buffer, 0, 1)
   i = 0
   while i < sha1DigestBytes:
     result[i] = byte((T.state[i shr 2] shr (24 - (i and 3) * 8)) and 0xff'u32)

@@ -4,7 +4,8 @@
 
 import std/bitops
 import runePragmas
-import ../../helpers/secure_memory
+import ../../helpers/[cpu_ways, secure_memory]
+import ../sha_cpu
 
 const
   sha256BlockBytes* = 64
@@ -41,6 +42,8 @@ type
     totalBytes: uint64
     initialized: bool
 
+{.push checks: off.}
+
 proc load32Be(A: openArray[byte], o: int): uint32 {.inline, role: {helper}.} =
   result = (uint32(A[o]) shl 24) or (uint32(A[o + 1]) shl 16) or
     (uint32(A[o + 2]) shl 8) or uint32(A[o + 3])
@@ -51,14 +54,13 @@ proc store32Be(A: var openArray[byte], o: int, v: uint32) {.inline, role: {helpe
   A[o + 2] = byte(v shr 8)
   A[o + 3] = byte(v)
 
-proc compressSha256(S: var Sha256Context, A: openArray[byte], o: int) {.role: {math}.} =
+proc compressSha256(S: var Sha256Context, W: var array[64, uint32],
+    A: openArray[byte], o: int) {.role: {math}.} =
+  ## W: room for the words of a block, which the caller wipes. A/o: 64 bytes at place o.
   var
-    W: array[64, uint32]
     a, b, c, d, e, f, g, h: uint32 = 0
     s0, s1, ch, maj, t0, t1: uint32 = 0
     i: int = 0
-  defer:
-    secureClearPod(W)
   while i < 16:
     W[i] = load32Be(A, o + i * 4)
     i = i + 1
@@ -103,6 +105,25 @@ proc compressSha256(S: var Sha256Context, A: openArray[byte], o: int) {.role: {m
   S.state[6] = S.state[6] + g
   S.state[7] = S.state[7] + h
 
+{.pop.}
+
+proc mixBlocks(S: var Sha256Context, A: openArray[byte], o, n: int) {.role: {math}.} =
+  ## n whole blocks of A from place o on. The caller has checked that they are there.
+  var
+    W {.noinit.}: array[64, uint32]
+    i: int = 0
+  if n == 0:
+    return
+  when cpuWaysBuilt:
+    if cpuHasSha:
+      sha256BlocksCpu(S.state, sha256Round, cast[ptr UncheckedArray[byte]](
+        unsafeAddr A[o]), n)
+      return
+  while i < n:
+    compressSha256(S, W, A, o + i * sha256BlockBytes)
+    i = i + 1
+  secureClearPod(W)
+
 proc initSha256*(): Sha256Context {.role: {helper}.} =
   ## Initialize reusable incremental SHA-256 state.
   result.state = sha256Initial
@@ -111,24 +132,28 @@ proc initSha256*(): Sha256Context {.role: {helper}.} =
 proc updateSha256*(S: var Sha256Context, A: openArray[byte]) {.role: {math}.} =
   ## S: hash state to mutate. A: next message bytes.
   var
-    o, n, i: int = 0
+    o, n: int = 0
   if not S.initialized:
     raise newException(ValueError, "SHA-256 context is not initialized")
   if S.totalBytes > uint64.high div 8'u64 or
       uint64(A.len) > (uint64.high div 8'u64 - S.totalBytes):
     raise newException(ValueError, "SHA-256 input length overflow")
   S.totalBytes = S.totalBytes + uint64(A.len)
-  while o < A.len:
-    n = min(sha256BlockBytes - S.bufferLen, A.len - o)
-    i = 0
-    while i < n:
-      S.buffer[S.bufferLen + i] = A[o + i]
-      i = i + 1
+  if S.bufferLen > 0 and A.len > 0:
+    n = min(sha256BlockBytes - S.bufferLen, A.len)
+    copyMem(addr S.buffer[S.bufferLen], unsafeAddr A[0], n)
     S.bufferLen = S.bufferLen + n
-    o = o + n
-    if S.bufferLen == sha256BlockBytes:
-      compressSha256(S, S.buffer, 0)
-      S.bufferLen = 0
+    o = n
+  if S.bufferLen == sha256BlockBytes:
+    mixBlocks(S, S.buffer, 0, 1)
+    S.bufferLen = 0
+  n = (A.len - o) div sha256BlockBytes
+  mixBlocks(S, A, o, n)
+  o = o + n * sha256BlockBytes
+  if o < A.len:
+    n = A.len - o
+    copyMem(addr S.buffer[S.bufferLen], unsafeAddr A[o], n)
+    S.bufferLen = S.bufferLen + n
 
 proc finishSha256*(S: Sha256Context): Sha256Digest {.role: {math}.} =
   ## Finalize a copy so callers may clone transcript state by assignment.
@@ -145,7 +170,7 @@ proc finishSha256*(S: Sha256Context): Sha256Digest {.role: {math}.} =
     while T.bufferLen < sha256BlockBytes:
       T.buffer[T.bufferLen] = 0'u8
       T.bufferLen = T.bufferLen + 1
-    compressSha256(T, T.buffer, 0)
+    mixBlocks(T, T.buffer, 0, 1)
     T.bufferLen = 0
   while T.bufferLen < 56:
     T.buffer[T.bufferLen] = 0'u8
@@ -154,7 +179,7 @@ proc finishSha256*(S: Sha256Context): Sha256Digest {.role: {math}.} =
   while i < 8:
     T.buffer[63 - i] = byte(bitLen shr (i * 8))
     i = i + 1
-  compressSha256(T, T.buffer, 0)
+  mixBlocks(T, T.buffer, 0, 1)
   i = 0
   while i < 8:
     store32Be(result, i * 4, T.state[i])
