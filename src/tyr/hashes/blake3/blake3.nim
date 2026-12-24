@@ -1,5 +1,22 @@
+## ------------------------------------------------------------------
+## BLAKE3 <- hash, keyed hash and key derivation
+## ------------------------------------------------------------------
+##
+##   call                               for
+##   ---------------------------------  ------------------------------------------
+##   blake3Hash(bytes)                  one piece of input
+##   initBlake3Hasher, updateBlake3,    input that comes in parts
+##     finalBlake3
+##   blake3KeyedHash(key, bytes)        a tag only the owner of the key can make
+##   blake3DeriveKey(context, secret)   a key for one purpose, named by context
+##   blake3Context(text), then          the same, when one context is used often
+##     blake3DeriveKey(context, ..)
+##
+## Long input runs eight chunks at a time where the CPU has AVX2 (./blake3_wide).
+
 import std/bitops
 import ../../helpers/secure_memory
+import ./blake3_wide
 
 when defined(amd64) or defined(i386) or defined(neon) or defined(arm64) or defined(aarch64):
   import ./blake3_simd
@@ -13,7 +30,6 @@ const
     0x6a09e667'u32, 0xbb67ae85'u32, 0x3c6ef372'u32, 0xa54ff53a'u32,
     0x510e527f'u32, 0x9b05688c'u32, 0x1f83d9ab'u32, 0x5be0cd19'u32
   ]
-  msgPerm: array[16, int] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
   flagChunkStart = 1'u32
   flagChunkEnd   = 2'u32
   flagParent     = 4'u32
@@ -37,15 +53,17 @@ type
     counter: uint64
 
   Blake3Hasher* = object
-    key: array[8, uint32]
+    ## key: where every chunk starts. cv: the state of the open chunk. buffer/held: its
+    ## bytes not worked in yet. blocksDone: how many blocks of it are.
+    ## waiting/waits: finished left halves of the tree (see "the tree" below); 54 levels
+    ## are enough for 2^64 bytes.
+    key, cv: array[8, uint32]
+    buffer: array[blockLen, byte]
+    held, blocksDone: int
     baseFlags: uint32
     chunkIndex: uint64
-    chunkBuf: seq[byte]
-    chunkBufLen: int
-    stackCvs: seq[array[8, uint32]]
-    stackLevels: seq[int]
-    hasOutput: bool
-    lastOutput: Output
+    waiting: array[54, array[8, uint32]]
+    waits: int
     initialized: bool
 
   Blake3CompressBackend* = enum
@@ -84,45 +102,38 @@ proc g(v: var array[16, uint32], a, b, c, d: int, x, y: uint32) {.inline.} =
   v[c] = v[c] + v[d]
   v[b] = rotateRightBits(v[b] xor v[c], 7)
 
-proc permute(schedule: var array[16, int]) {.inline.} =
-  var next: array[16, int]
-  for i in 0 ..< 16:
-    next[i] = schedule[msgPerm[i]]
-  schedule = next
+{.push overflowChecks: off, rangeChecks: off, boundChecks: off.}
+
+template roundOf(r: static int) =
+  ## One of the seven rounds; `blake3Schedule` says which words it takes.
+  g(state, 0, 4, 8, 12, words[blake3Schedule[r][0]], words[blake3Schedule[r][1]])
+  g(state, 1, 5, 9, 13, words[blake3Schedule[r][2]], words[blake3Schedule[r][3]])
+  g(state, 2, 6, 10, 14, words[blake3Schedule[r][4]], words[blake3Schedule[r][5]])
+  g(state, 3, 7, 11, 15, words[blake3Schedule[r][6]], words[blake3Schedule[r][7]])
+  g(state, 0, 5, 10, 15, words[blake3Schedule[r][8]], words[blake3Schedule[r][9]])
+  g(state, 1, 6, 11, 12, words[blake3Schedule[r][10]], words[blake3Schedule[r][11]])
+  g(state, 2, 7, 8, 13, words[blake3Schedule[r][12]], words[blake3Schedule[r][13]])
+  g(state, 3, 4, 9, 14, words[blake3Schedule[r][14]], words[blake3Schedule[r][15]])
 
 proc compress(cv: array[8, uint32], words: array[16, uint32], counter: uint64, blkLen, flags: uint32): array[16, uint32] =
-  var state: array[16, uint32]
-  for i in 0 .. 7:
-    state[i] = cv[i]
-  state[8] = iv[0]
-  state[9] = iv[1]
-  state[10] = iv[2]
-  state[11] = iv[3]
-  state[12] = uint32(counter and 0xffffffff'u64)
-  state[13] = uint32((counter shr 32) and 0xffffffff'u64)
-  state[14] = blkLen
-  state[15] = flags
-
-  var schedule: array[16, int]
-  for i in 0 ..< 16:
-    schedule[i] = i
-
-  for _ in 0 ..< 7:
-    g(state, 0, 4, 8, 12, words[schedule[0]], words[schedule[1]])
-    g(state, 1, 5, 9, 13, words[schedule[2]], words[schedule[3]])
-    g(state, 2, 6, 10, 14, words[schedule[4]], words[schedule[5]])
-    g(state, 3, 7, 11, 15, words[schedule[6]], words[schedule[7]])
-
-    g(state, 0, 5, 10, 15, words[schedule[8]], words[schedule[9]])
-    g(state, 1, 6, 11, 12, words[schedule[10]], words[schedule[11]])
-    g(state, 2, 7, 8, 13, words[schedule[12]], words[schedule[13]])
-    g(state, 3, 4, 9, 14, words[schedule[14]], words[schedule[15]])
-
-    permute(schedule)
-
+  ## The one step everything is built from: 32 bytes of state and a block of 64 bytes
+  ## become 64 bytes, of which the first 32 are the next state.
+  var
+    state: array[16, uint32] = [cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
+      iv[0], iv[1], iv[2], iv[3], uint32(counter and 0xffffffff'u64),
+      uint32(counter shr 32), blkLen, flags]
+  roundOf(0)
+  roundOf(1)
+  roundOf(2)
+  roundOf(3)
+  roundOf(4)
+  roundOf(5)
+  roundOf(6)
   for i in 0 ..< 8:
     result[i] = state[i] xor state[i + 8]
     result[i + 8] = state[i + 8] xor cv[i]
+
+{.pop.}
 
 proc blake3Compress*(cv: array[8, uint32], words: array[16, uint32], counter: uint64, blkLen, flags: uint32): array[16, uint32] =
   ## cv: chaining value words.
@@ -210,231 +221,188 @@ proc blake3CompressBatch*(
     result[i] = blake3Compress(cvs[i], blocks[i], counter, blkLen, flags)
     i = i + 1
 
-proc chainingValue(outWords: array[16, uint32]): array[8, uint32] {.inline.} =
+## ------------------------------ the tree ------------------------------
+##
+##   input    | chunk 0 | chunk 1 | chunk 2 | chunk 3 | chunk 4 (not full) |
+##                 └────┬────┘         └────┬────┘              │
+##                   parent               parent                │
+##                      └────────┬──────────┘                   │
+##                             parent                           │
+##                                └───────────┬─────────────────┘
+##                                          root ─▶ as many bytes as wanted
+##
+## The left side is joined as soon as both halves are there, so at most one answer per
+## level of the tree waits in `waiting`. The last chunk is never closed while more input
+## may come: whether it is the root is known at the end only.
+
+proc chainingValue(outWords: array[16, uint32]): Blake3Cv {.inline.} =
   for i in 0 ..< 8:
     result[i] = outWords[i]
 
-proc outputBytes(outputNode: Output, rootFlag: bool, dst: var openArray[byte]) =
-  var
-    produced: int = 0
-    blockCounter: uint64 = 0
-    blockBuf: array[blockLen, byte]
-    flags: uint32 = 0
-    comp: array[16, uint32]
-    idx: int = 0
-    take: int = 0
-    j: int = 0
-    w: uint32 = 0
-  defer:
-    secureClearPod(blockBuf)
-    secureClearPod(comp)
-  flags = outputNode.flags or (if rootFlag: flagRoot else: 0'u32)
-  while produced < dst.len:
-    comp = compress(outputNode.inputCv, outputNode.blockWords, blockCounter,
-      outputNode.blockLen, flags)
-    idx = 0
-    for ww in comp:
-      w = ww
-      store32(blockBuf, idx, w)
-      inc idx, 4
-    take = min(blockLen, dst.len - produced)
-    j = 0
-    while j < take:
-      dst[produced + j] = blockBuf[j]
-      j = j + 1
-    produced += take
-    inc blockCounter
+proc loadBlock(A: openArray[byte], o, n: int): Blake3Block {.inline.} =
+  ## A/o/n: n bytes of A from o; what is missing to 64 counts as zero.
+  when cpuEndian == littleEndian:
+    if n > 0:
+      copyMem(addr result[0], unsafeAddr A[o], n)
+  else:
+    for i in 0 ..< n:
+      result[i shr 2] = result[i shr 2] or (uint32(A[o + i]) shl (8 * (i and 3)))
 
-proc parentOutput(left, right: array[8, uint32], key: array[8, uint32], baseFlags: uint32): Output =
-  var words: array[16, uint32]
+proc answerOf(n: Output): Blake3Cv {.inline.} =
+  ## n: a node that is not the root -> its 32 bytes.
+  result = chainingValue(compress(n.inputCv, n.blockWords, n.counter, n.blockLen, n.flags))
+
+proc outputBytes(n: Output, dst: var openArray[byte]) =
+  ## n: the root. dst: filled, 64 bytes a step.
+  var
+    words: array[16, uint32] = default(array[16, uint32])
+    done: int = 0
+    at: uint64 = 0
+  while done < dst.len:
+    words = compress(n.inputCv, n.blockWords, at, n.blockLen, n.flags or flagRoot)
+    for i in 0 ..< min(blockLen, dst.len - done):
+      dst[done + i] = byte((words[i shr 2] shr (8 * (i and 3))) and 0xff)
+    done = done + blockLen
+    at = at + 1
+  secureClearPod(words)
+
+proc parentOutput(left, right, key: Blake3Cv, baseFlags: uint32): Output =
+  ## left/right: the answers of two neighbours -> the node above them.
+  result = Output(inputCv: key, blockLen: blockLen.uint32, flags: baseFlags or flagParent)
   for i in 0 ..< 8:
-    words[i] = left[i]
-    words[8 + i] = right[i]
-  Output(inputCv: key, blockWords: words, blockLen: blockLen.uint32, flags: baseFlags or flagParent, counter: 0'u64)
+    result.blockWords[i] = left[i]
+    result.blockWords[8 + i] = right[i]
 
-proc loadWordPadded(A: openArray[byte], o: int): uint32 {.inline.} =
-  ## A/o: input and byte offset. Little-endian 32-bit word; bytes past the
-  ## end of A count as zero (the last block of a chunk is zero-padded).
+proc chunkFlags(s: Blake3Hasher): uint32 {.inline.} =
+  ## The flags of the block that comes next in the open chunk.
+  result = s.baseFlags or (if s.blocksDone == 0: flagChunkStart else: 0'u32)
+
+proc feedChunk(s: var Blake3Hasher, A: openArray[byte], o, n: int) =
+  ## A/o/n: n bytes that fit into the open chunk. A full block waits until another byte
+  ## comes, because the last block of a chunk is marked.
   var
-    b: int = 0
-  while b < 4 and o + b < A.len:
-    result = result or (uint32(A[o + b]) shl (8 * b))
-    b = b + 1
+    at: int = o
+    left: int = n
+    take: int = 0
+    words: Blake3Block = default(Blake3Block)
+  while left > 0:
+    if s.held == blockLen:
+      words = loadBlock(s.buffer, 0, blockLen)
+      s.cv = chainingValue(compress(s.cv, words, s.chunkIndex, blockLen.uint32,
+        s.chunkFlags))
+      s.blocksDone = s.blocksDone + 1
+      s.held = 0
+    if s.held == 0 and left > blockLen:
+      words = loadBlock(A, at, blockLen)
+      s.cv = chainingValue(compress(s.cv, words, s.chunkIndex, blockLen.uint32,
+        s.chunkFlags))
+      s.blocksDone = s.blocksDone + 1
+      at = at + blockLen
+      left = left - blockLen
+      continue
+    take = min(blockLen - s.held, left)
+    copyMem(addr s.buffer[s.held], unsafeAddr A[at], take)
+    s.held = s.held + take
+    at = at + take
+    left = left - take
+  secureClearPod(words)
 
-proc chunkOutput(chunk: openArray[byte], chunkIndex: uint64, key: array[8, uint32], baseFlags: uint32): Output =
-  var 
-    cv = key
-    offset = 0
-    blockWords = default(array[16, uint32])
-    thisBlockLen: uint32
-    thisFlags: uint32
-    blockCv = cv  # Remember the input cv for the final block so we can rebuild the Output later.
-  defer:
-    secureClearPod(cv)
-    secureClearPod(blockWords)
-    secureClearPod(blockCv)
+proc chunkOutput(s: Blake3Hasher): Output =
+  ## The open chunk, closed with what it holds.
+  result = Output(inputCv: s.cv, blockWords: loadBlock(s.buffer, 0, s.held),
+    blockLen: uint32(s.held), flags: s.chunkFlags or flagChunkEnd,
+    counter: s.chunkIndex)
 
-  if chunk.len == 0:
-    thisBlockLen = 0
-    thisFlags = baseFlags or flagChunkStart or flagChunkEnd
-    return Output(inputCv: cv, blockWords: blockWords, blockLen: thisBlockLen, flags: thisFlags, counter: chunkIndex)
-
+proc keepAnswer(s: var Blake3Hasher, cv: Blake3Cv) =
+  ## cv: the answer of chunk `chunkIndex`, joined with every neighbour that waits for it:
+  ## as often as the count of finished chunks can be halved.
   var
-    blockIndex: int = 0
-    i: int = 0
-    outWords: array[16, uint32]
-  defer:
-    secureClearPod(outWords)
-  while offset < chunk.len:
-    thisBlockLen = uint32(min(blockLen, chunk.len - offset))
-    i = 0
-    while i < 16:
-      blockWords[i] = loadWordPadded(chunk, offset + i * 4)
-      i = i + 1
-    thisFlags = baseFlags
-    if blockIndex == 0:
-      thisFlags = thisFlags or flagChunkStart
-    if offset + blockLen >= chunk.len:
-      thisFlags = thisFlags or flagChunkEnd
-    blockCv = cv
-    outWords = compress(blockCv, blockWords, chunkIndex, thisBlockLen, thisFlags)
-    cv = chainingValue(outWords)
-    offset += blockLen
-    inc blockIndex
-  Output(inputCv: blockCv, blockWords: blockWords, blockLen: thisBlockLen, flags: thisFlags, counter: chunkIndex)
+    t: Blake3Cv = cv
+    n: uint64 = s.chunkIndex + 1
+  while (n and 1) == 0:
+    s.waits = s.waits - 1
+    t = answerOf(parentOutput(s.waiting[s.waits], t, s.key, s.baseFlags))
+    n = n shr 1
+  s.waiting[s.waits] = t
+  s.waits = s.waits + 1
+  s.chunkIndex = s.chunkIndex + 1
 
-proc initBlake3HasherFor(key: array[8, uint32], baseFlags: uint32): Blake3Hasher =
-  var
-    s: Blake3Hasher
-  s.key = key
-  s.baseFlags = baseFlags
-  s.chunkIndex = 0'u64
-  s.chunkBuf = @[]
-  s.chunkBuf.setLen(chunkLen)
-  s.chunkBufLen = 0
-  s.stackCvs = @[]
-  s.stackLevels = @[]
-  s.hasOutput = false
-  s.initialized = true
-  result = s
+proc openChunk(s: var Blake3Hasher) {.inline.} =
+  s.cv = s.key
+  s.blocksDone = 0
+  s.held = 0
+
+proc initBlake3HasherFor(key: Blake3Cv, baseFlags: uint32): Blake3Hasher =
+  result = Blake3Hasher(key: key, baseFlags: baseFlags, cv: key, initialized: true)
 
 proc initBlake3Hasher*(): Blake3Hasher =
+  ## A hasher for input that comes in parts: `updateBlake3` as often as needed, then
+  ## `finalBlake3`.
   result = initBlake3HasherFor(iv, 0'u32)
 
-proc pushCv(s: var Blake3Hasher, cv: array[8, uint32], level: int) =
+proc takeWide(s: var Blake3Hasher, bs: openArray[byte], o: int): int =
+  ## bs/o: input that starts a new chunk. Hands back how many bytes were taken, eight
+  ## chunks at a time; 0 where the CPU cannot. One byte at least stays for later.
   var
-    lvl: int = 0
-    leftCv: array[8, uint32]
-    rightCv: array[8, uint32]
-    outNode: Output
-    parentCv: array[8, uint32]
-  s.stackCvs.add(cv)
-  s.stackLevels.add(level)
-  while s.stackLevels.len >= 2 and s.stackLevels[^1] == s.stackLevels[^2]:
-    lvl = s.stackLevels[^1] + 1
-    rightCv = s.stackCvs[^1]
-    leftCv = s.stackCvs[^2]
-    s.stackCvs.setLen(s.stackCvs.len - 2)
-    s.stackLevels.setLen(s.stackLevels.len - 2)
-    outNode = parentOutput(leftCv, rightCv, s.key, s.baseFlags)
-    parentCv = chainingValue(compress(outNode.inputCv, outNode.blockWords, outNode.counter, outNode.blockLen, outNode.flags))
-    s.lastOutput = outNode
-    s.hasOutput = true
-    s.stackCvs.add(parentCv)
-    s.stackLevels.add(lvl)
-
-proc processChunkBytes(s: var Blake3Hasher, chunk: openArray[byte]) =
-  var
-    outNode: Output
-    cv: array[8, uint32]
-  if chunk.len == 0:
-    outNode = chunkOutput(@[], s.chunkIndex, s.key, s.baseFlags)
-  else:
-    outNode = chunkOutput(chunk, s.chunkIndex, s.key, s.baseFlags)
-  cv = chainingValue(compress(outNode.inputCv, outNode.blockWords, outNode.counter, outNode.blockLen, outNode.flags))
-  if not s.hasOutput:
-    s.lastOutput = outNode
-    s.hasOutput = true
-  pushCv(s, cv, 0)
-  s.chunkIndex = s.chunkIndex + 1'u64
-
-proc processChunk(s: var Blake3Hasher, l: int) =
-  if l == 0:
-    processChunkBytes(s, @[])
-  else:
-    processChunkBytes(s, s.chunkBuf.toOpenArray(0, l - 1))
+    R: ChunkAnswers = default(ChunkAnswers)
+  while bs.len - o - result > wideInputBytes and
+      wideChunkAnswers(bs.toOpenArray(o + result, bs.len - 1), s.key, s.chunkIndex,
+        s.baseFlags, flagChunkStart, flagChunkEnd, R):
+    for cv in R:
+      s.keepAnswer(cv)
+    result = result + wideInputBytes
+  secureClearPod(R)
 
 proc updateBlake3*(s: var Blake3Hasher, bs: openArray[byte]) =
+  ## s/bs: the next bytes of the input.
   var
     i: int = 0
     take: int = 0
-    j: int = 0
+    filled: int = 0
   if not s.initialized:
     raise newException(ValueError, "BLAKE3 hasher is not initialized")
-  i = 0
   while i < bs.len:
-    if s.chunkBufLen == 0 and bs.len - i >= chunkLen:
-      processChunkBytes(s, bs.toOpenArray(i, i + chunkLen - 1))
-      i = i + chunkLen
-      continue
-    take = min(chunkLen - s.chunkBufLen, bs.len - i)
-    j = 0
-    while j < take:
-      s.chunkBuf[s.chunkBufLen + j] = bs[i + j]
-      j = j + 1
-    s.chunkBufLen = s.chunkBufLen + take
+    filled = s.blocksDone * blockLen + s.held
+    if filled == chunkLen:
+      s.keepAnswer(answerOf(s.chunkOutput))
+      s.openChunk
+      filled = 0
+    if filled == 0:
+      i = i + s.takeWide(bs, i)
+    take = min(chunkLen - filled, bs.len - i)
+    s.feedChunk(bs, i, take)
     i = i + take
-    if s.chunkBufLen == chunkLen:
-      processChunk(s, chunkLen)
-      s.chunkBufLen = 0
 
-proc clearBlake3*(s: var Blake3Hasher) {.raises: [], gcsafe.}
+proc clearBlake3*(s: var Blake3Hasher) {.raises: [], gcsafe.} =
+  ## Wipe buffered input, keyed state, and what waits in the tree. Rows that were never
+  ## used hold nothing.
+  secureClearPod(s.key)
+  secureClearPod(s.cv)
+  secureClearPod(s.buffer)
+  if s.chunkIndex > 0:
+    secureClearPod(s.waiting)
+  s = default(Blake3Hasher)
+
+proc finishInto(s: var Blake3Hasher, dst: var openArray[byte]) =
+  ## The root from the open chunk and everything that waits, written to dst.
+  var
+    n: Output = s.chunkOutput
+    i: int = s.waits
+  while i > 0:
+    i = i - 1
+    n = parentOutput(s.waiting[i], answerOf(n), s.key, s.baseFlags)
+  outputBytes(n, dst)
+  secureClearPod(n)
 
 proc finalBlake3*(s: var Blake3Hasher, outLen: int = outLenDefault): seq[byte] =
-  var
-    accCv: array[8, uint32]
-    outNode: Output
-    i: int = 0
+  ## The answer; the hasher is wiped and cannot be used again.
   if not s.initialized:
     raise newException(ValueError, "BLAKE3 hasher is not initialized")
   if outLen <= 0:
     raise newException(ValueError, "output length must be positive")
-  defer:
-    clearBlake3(s)
-  if s.chunkBufLen > 0 or s.chunkIndex == 0'u64:
-    processChunk(s, s.chunkBufLen)
-    s.chunkBufLen = 0
-  if s.stackCvs.len == 0:
-    return @[]
-  accCv = s.stackCvs[^1]
-  i = s.stackCvs.len - 2
-  while i >= 0:
-    outNode = parentOutput(s.stackCvs[i], accCv, s.key, s.baseFlags)
-    accCv = chainingValue(compress(outNode.inputCv, outNode.blockWords, outNode.counter, outNode.blockLen, outNode.flags))
-    s.lastOutput = outNode
-    s.hasOutput = true
-    i = i - 1
   result = newSeq[byte](outLen)
-  outputBytes(s.lastOutput, true, result)
-
-proc clearBlake3*(s: var Blake3Hasher) {.raises: [], gcsafe.} =
-  ## Wipe buffered input, keyed state, and tree chaining values.
-  var
-    i: int = 0
-  secureClearPod(s.key)
-  secureClearBytes(s.chunkBuf)
-  while i < s.stackCvs.len:
-    secureClearPod(s.stackCvs[i])
-    i = i + 1
-  secureClearPod(s.lastOutput)
-  s.stackCvs.setLen(0)
-  s.stackLevels.setLen(0)
-  s.chunkBuf.setLen(0)
-  s.baseFlags = 0'u32
-  s.chunkIndex = 0'u64
-  s.chunkBufLen = 0
-  s.hasOutput = false
-  s.initialized = false
+  s.finishInto(result)
+  clearBlake3(s)
 
 proc blake3HashFile*(p: string, outLen: int = outLenDefault): seq[byte] =
   ## Computes a BLAKE3 hash for a file path using streaming updates.
@@ -460,9 +428,7 @@ proc blake3HashFile*(p: string, outLen: int = outLenDefault): seq[byte] =
 proc hashInternal(input: openArray[byte], key: array[8, uint32], baseFlags: uint32,
     outLen: int): seq[byte] =
   var
-    s: Blake3Hasher
-  defer:
-    clearBlake3(s)
+    s: Blake3Hasher = default(Blake3Hasher)
   if outLen <= 0:
     raise newException(ValueError, "output length must be positive")
   s = initBlake3HasherFor(key, baseFlags)
@@ -525,15 +491,27 @@ proc blake3DeriveKey*(context, material: openArray[byte],
     secureClearBytes(contextKey)
   result = blake3Digest(material, b3mDeriveKeyMaterial, contextKey, outLen)
 
-proc stringToBytes(s: string): seq[byte] =
-  result = newSeq[byte](s.len)
-  for i, ch in s:
-    result[i] = byte(ord(ch))
+type
+  Blake3Context* = object
+    ## A context text, already worked in. It is public, not a secret.
+    key: array[8, uint32]
+
+proc blake3Context*(context: string): Blake3Context =
+  ## context: one fixed text per purpose, for example "MyApp 2026 session keys".
+  var
+    t: seq[byte] = blake3Digest(context.toOpenArrayByte(0, context.len - 1),
+      b3mDeriveKeyContext)
+  result.key = keyWords(t)
+
+proc blake3DeriveKey*(context: Blake3Context, material: openArray[byte],
+    outLen: int = outLenDefault): seq[byte] =
+  ## The same bytes as with the text, one hash cheaper.
+  result = hashInternal(material, context.key, flagDeriveKeyMaterial, outLen)
 
 proc blake3DeriveKey*(context: string, material: openArray[byte],
     outLen: int = outLenDefault): seq[byte] =
   ## Convenience overload for BLAKE3's recommended textual context string.
-  result = blake3DeriveKey(stringToBytes(context), material, outLen)
+  result = blake3DeriveKey(blake3Context(context), material, outLen)
 
 when isMainModule:
   var emptyHash = blake3Hash(@[])

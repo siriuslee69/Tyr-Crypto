@@ -1,4 +1,23 @@
-Commit Message: AES-256 and ChaCha20 use what the CPU can do, found when the program runs
+Commit Message: BLAKE3: one compression per block, eight chunks at once
+
+## 2026-12-24 BLAKE3, fast on short and on long input
+
+Found by Bifrost: every AME frame derives its keys with two dozen short hashes, and each one
+took a 1 KB buffer, wiped it, and worked in the last block three times.
+
+```text
+  one core, i9-13900K, -d:release      before        now
+  -----------------------------------  ------------  --------------------------------
+  230 bytes                            1.10 us       0.38 us
+  20 MB                                575 MB/s      3,900 MB/s (AVX2, asked at start)
+```
+
+- `hashes/blake3/blake3_wide.nim`: eight chunks side by side, the same way as
+  `ciphers/chacha/chacha20_wide.nim`. No build switch.
+- `blake3Context(text)`: a purpose worked in once, for callers that derive many keys.
+- Checked: the official vectors; the old code against the new at 6000 lengths, plain, keyed and
+  derive-key; `test_blake3_lengths`; the 55 test files that reach BLAKE3, a KDF or a tag.
+
 
 ## 2026-12-24 AES-256 and ChaCha20, fast without a build switch
 
