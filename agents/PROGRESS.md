@@ -1,4 +1,13 @@
-Commit Message: FrodoKEM nbar=16 512-bit secrets (Keccak c=1024 XOF, AES-256 bulk), experimental NuGimli sponge & Otter NIST evaluation
+Commit Message: docs: record re-run Otter SP 800-22 56-test results after Otter c33a54d fix
+
+## 2026-12-24 Re-run Otter NIST SP 800-22 evaluation (after Otter `c33a54d`)
+
+- Re-ran `evaluation/statistics/stat_wide_primitives.nim` against fixed `Otter-RepoEvaluation`
+  (`c33a54d`, compound Poisson / Hamano-Kanazawa `overlappingTemplateTest`).
+- Full 56-sub-test `nistSuiteFromBytes` across 12 one-megabit streams (`Gimli-384`, `SHAKE256`,
+  `Keccak-1600 c=1024`, `NuGimli-512/1024/2048` XOF/stream/1-bit-diff) now records 7 dips across
+  672 sub-tests (`0.0104`, matching expected `alpha = 0.0100`); `SHAKE256` and six NuGimli streams
+  pass `56/56`. Updated `docs/research/nugimli_sponge_evaluation.md`.
 
 ## 2026-12-24 FrodoKEM 512-bit-secret sets (`nbar=16`) & NuGimli sponge evaluation
 
