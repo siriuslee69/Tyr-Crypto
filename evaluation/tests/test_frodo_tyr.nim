@@ -201,6 +201,8 @@ suite "frodo tyr":
       tyr_sha3.shake128Into(expectedZero, fallbackInput)
     of custom_frodo.fxShake256:
       tyr_sha3.shake256Into(expectedZero, fallbackInput)
+    of custom_frodo.fxKeccak512:
+      tyr_sha3.keccakXof512Into(expectedZero, fallbackInput)
     zero0 = custom_frodo.frodoTyrDecaps(v, kp.secretKey, allZero)
     zero1 = custom_frodo.frodoTyrDecaps(v, kp.secretKey, allZero)
     ff0 = custom_frodo.frodoTyrDecaps(v, kp.secretKey, allFf)

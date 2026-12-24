@@ -79,6 +79,10 @@ Rule used for every custom set:
     shake}
   frodo5376{aes,     Tyr's own  n=5376 (4x), sigma=1.00 (5 entries)           2^-275.0   4,261   1,244   1,129
     shake}
+  frodo2688s512      Tyr's own  n=2688, nbar=16, B=2, sigma=2.00, 64 B ss,    2^-525.2   2,232     652     591
+    {aes,shake}                 c=1024 Keccak XOF, 32 B seedA (AES-256/SHAKE256)
+  frodo5376s512      Tyr's own  n=5376, nbar=16, B=2, sigma=1.60, 64 B ss,    2^-657.0   4,640   1,355   1,230
+    {aes,shake}                 c=1024 Keccak XOF, 32 B seedA (AES-256/SHAKE256)
 
   ntruHps4096821     official   n=821,  q=4096, weight=510                    0 (exact)      -       -       -
   ntruHps40961229    official   n=1229, q=4096, weight=510 (NIST Round 3)     0 (exact)      -       -       -
@@ -98,6 +102,7 @@ Rule used for every custom set:
   - At `n = 2688`, `sigma = 1.25` gives `2^-222.6` (worse than 1344's `2^-252.5`), while `sigma = 1.20` gives `2^-261.2` with a 6-entry CDF table `[10893, 26289, 31722, 32679, 32763, 32767]`.
   - At `n = 5376`, `sigma = 1.05` gives `2^-226.6`, while `sigma = 1.00` gives `2^-275.0` with a 5-entry CDF table `[13072, 28929, 32468, 32758, 32767]`.
   - Everything else (`q = 2^16`, `nbar = 8`, `B = 4`, SHAKE-256 XOF, 16-byte `seedA`, 32-byte shared secret) stays identical to FrodoKEM-1344.
+  - **512-bit-secret sets (`frodo2688s512aes`, `frodo2688s512shake`, `frodo5376s512aes`, `frodo5376s512shake`):** raising `B` alone at `q = 2^16` halves the decoding threshold per bit (`B = 8` -> 128, unusable). Raising `nbar` to `16` with `B = 2` encodes `2 x 16 x 16 = 512` bits (`64` bytes) while quadrupling the threshold to `8192`. That permits wider noise (`sigma = 2.00` at `n = 2688`, `sigma = 1.60` at `n = 5376`), giving both failure rates below `2^-512` (`2^-525.2` and `2^-657.0`) and stronger `beta` (`2,232` and `4,640`). To avoid SHAKE256's 256-bit sponge capacity cap (`c = 512`), these sets use Tyr's `c = 1024` Keccak-f[1600] XOF (`keccakXof512`, `r = 72` B, `0x1f` domain) for FO hashing/sampling and a 32-byte `seedA` (`fmgAes256` / `fmgShake256`).
   - `frodoStandard` in `src/tyr/kems/frodo/params.nim` marks `{frodo640aes .. frodo1344shake}`.
 
 - **NTRU (`ntruHps40961229`):**
@@ -134,6 +139,10 @@ Measured on one core (median of 3–31 rounds after warm-up, `-d:release`, `eval
   frodo1344shake         6.28 ms     6.28 ms     6.23 ms    18.79 ms   21,520   43,088  21,632
   frodo2688shake        24.56 ms    24.50 ms    24.50 ms    73.56 ms   43,024   86,096  43,136
   frodo5376shake        97.41 ms    98.44 ms    100.1 ms    296.0 ms   86,032  172,112  86,144
+  frodo2688s512aes       4.36 ms     6.51 ms     6.28 ms    17.15 ms   86,048  172,192  86,528
+  frodo5376s512aes      17.36 ms    24.93 ms    24.56 ms    66.85 ms  172,064  344,224 172,544
+  frodo2688s512shake    30.53 ms    31.31 ms    30.93 ms    92.78 ms   86,048  172,192  86,528
+  frodo5376s512shake   122.20 ms   123.00 ms   123.00 ms    368.1 ms  172,064  344,224 172,544
 
   ntruhps4096821         1.27 ms    0.322 ms    0.126 ms     1.71 ms    1,230    1,590   1,230
   ntruhps40961229        2.59 ms    0.714 ms    0.222 ms     3.53 ms    1,842    2,366   1,842
@@ -157,7 +166,11 @@ Measured on one core (median of 3–31 rounds after warm-up, `-d:release`, `eval
   frodo5376aes          354.9 ms    362.9 ms    364.0 ms   1081.9 ms
   frodo1344shake        15.46 ms     6.42 ms     6.35 ms    28.23 ms
   frodo2688shake        60.94 ms    25.15 ms    25.09 ms    111.2 ms
-  frodo5376shake        242.3 ms    99.94 ms    100.0 ms    442.2 ms
+  frodo5376shake        242.1 ms    100.1 ms    99.99 ms    442.2 ms
+  frodo2688s512aes      136.2 ms    138.4 ms    138.4 ms    413.0 ms
+  frodo5376s512aes      542.1 ms    549.9 ms    550.6 ms   1642.6 ms
+  frodo2688s512shake    103.1 ms    32.10 ms    31.92 ms    167.1 ms
+  frodo5376s512shake    415.4 ms    125.6 ms    125.3 ms    666.2 ms
 
   ntruhps4096821         1.77 ms    0.366 ms    0.230 ms     2.36 ms
   ntruhps40961229        4.11 ms    0.816 ms    0.553 ms     5.48 ms
@@ -176,7 +189,7 @@ Measured on one core (median of 3–31 rounds after warm-up, `-d:release`, `eval
 ## ╭⟢ 5. What this buys and what it does NOT buy ❧
 
 - **What it buys:** large extra margin against future improvements in lattice-reduction algorithms (for instance, if the cost exponent in `0.292 x beta` drops sharply, `beta = 1,761..4,261` stays far above `2^256`).
-- **What it does NOT buy:** more than 256 bits of overall security. The shared secret is 256 bits, the Fujisaki-Okamoto hashes (SHA3-256 / SHAKE-256) have 256-bit security, and Frodo's `seedA` is 128 bits (public matrix seed; not a secret, though `s` and `mu` are 256 bits).
+- **What it does NOT buy:** for the 256-bit-secret sets, overall security remains bounded at 256 bits by the shared secret and SHA3-256 / SHAKE-256. The `frodo*s512*` sets lift the shared secret, decryption-failure bound (`< 2^-512`), FO sponge (`c = 1024`), and lattice core-SVP (`>= 591` quantum bits) to a 512-bit target, while public `seedA` stays 256 bits (`32` bytes) to match AES-256's key size. End-to-end session security still depends on downstream symmetric ciphers, MACs, and KDFs.
 - **No external interoperability (except NTRU-1229):** only `ntruHps40961229` is an official parameter set with an independent reference and KAT corpus. The Frodo-2688/5376, ML-KEM-2048/4096, and Saber-8/16 sets are Tyr-specific; both endpoints must run matching Tyr parameters.
 - **No third-party cryptanalysis:** these custom parameter sets were checked with the standard primal-attack core-SVP model and exact convolution failure rate in `tools/kem_params.nim`, not by a published independent paper (e.g., hybrid/dual sparse-secret attacks on small `eta = 1` / `mu = 2` secrets). At rank `k = 8` (`n = 2048`) and `k = 16` (`n = 4096`), ternary secrets still have huge entropy (`> 3000` and `> 6000` bits), which is well past combinatorial/MITM attacks, but formal review does not exist.
 

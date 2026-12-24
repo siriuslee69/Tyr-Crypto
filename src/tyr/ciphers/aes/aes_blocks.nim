@@ -562,6 +562,18 @@ proc encryptBlock*(ctx: Aes256Ctx, input: AesBlock): AesBlock =
       return
   blockSliced(ctx.sliced, cast[BytePtr](addr result[0]))
 
+proc encryptBlocksPublicFast*(ctx: Aes256Ctx, input: openArray[AesBlock],
+    output: var openArray[AesBlock]) {.gcsafe.} =
+  ## Bulk AES-256 ECB over independent blocks (e.g. Frodo public matrix A).
+  requireInitialized(ctx)
+  if output.len != input.len:
+    raise newException(ValueError, "AES-256 bulk encrypt length mismatch")
+  if input.len > 0:
+    ecbBlocks(ctx.roundKeys, ctx.sliced,
+      cast[BytePtr](unsafeAddr input[0][0]),
+      cast[BytePtr](addr output[0][0]),
+      input.len, true)
+
 proc ctrXorBlocks*(ctx: Aes256Ctx, high, low: uint64, A: var openArray[uint8],
     at, blocks: int, instructions = true) =
   ## A[at ..]: whole blocks, each xored with the cipher of its counter. high/low:

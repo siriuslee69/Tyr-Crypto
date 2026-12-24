@@ -330,6 +330,24 @@ proc ctrSliced(k: Aes256Sliced, high, low: uint64, p: BytePtr, blocks: int) =
   secureClearPod(q)
   secureClearBytes(ks)
 
+proc ecbSliced(k: Aes256Sliced, src, dst: BytePtr, blocks: int) =
+  ## src/dst: `blocks` independent 16-byte blocks encrypted four at a time.
+  var
+    q: Words = default(Words)
+    done: int = 0
+    n: int = 0
+  while done < blocks:
+    n = min(4, blocks - done)
+    for lane in 0 ..< n:
+      takeBlock(q, lane, cast[BytePtr](addr src[(done + lane) * 16]))
+    ortho(q)
+    cipherSliced(q, k)
+    ortho(q)
+    for lane in 0 ..< n:
+      giveBlock(q, lane, cast[BytePtr](addr dst[(done + lane) * 16]))
+    done = done + n
+  secureClearPod(q)
+
 ## ------------------------- AES instructions ---------------------------
 
 when cpuWaysBuilt:
@@ -389,6 +407,37 @@ when cpuWaysBuilt:
     secureClearPod(v)
     secureClearBytes(c)
 
+  proc ecbNi(K: array[(rounds256 + 1) * 16, uint8], src, dst: BytePtr,
+      blocks: int) {.withAes.} =
+    ## Eight independent ECB blocks in flight with AES-NI (for Frodo matrix A).
+    var
+      k {.noinit.}: array[rounds256 + 1, Vec]
+      v {.noinit.}: array[8, Vec]
+      done: int = 0
+      n: int = 0
+    for r in 0 .. rounds256:
+      k[r] = load(unsafeAddr K[r * 16])
+    while done < blocks:
+      n = min(8, blocks - done)
+      for i in 0 ..< n:
+        v[i] = xorV(load(addr src[(done + i) * 16]), k[0])
+      for i in n .. 7:
+        v[i] = v[0]
+      for r in 1 ..< rounds256:
+        v[0] = aesRound(v[0], k[r])
+        v[1] = aesRound(v[1], k[r])
+        v[2] = aesRound(v[2], k[r])
+        v[3] = aesRound(v[3], k[r])
+        v[4] = aesRound(v[4], k[r])
+        v[5] = aesRound(v[5], k[r])
+        v[6] = aesRound(v[6], k[r])
+        v[7] = aesRound(v[7], k[r])
+      for i in 0 ..< n:
+        store(addr dst[(done + i) * 16], aesLast(v[i], k[rounds256]))
+      done = done + n
+    secureClearPod(k)
+    secureClearPod(v)
+
 {.pop.}
 
 proc ctrBlocks*(K: array[(rounds256 + 1) * 16, uint8], S: Aes256Sliced,
@@ -400,3 +449,12 @@ proc ctrBlocks*(K: array[(rounds256 + 1) * 16, uint8], S: Aes256Sliced,
       ctrNi(K, high, low, p, blocks)
       return
   ctrSliced(S, high, low, p, blocks)
+
+proc ecbBlocks*(K: array[(rounds256 + 1) * 16, uint8], S: Aes256Sliced,
+    src, dst: BytePtr, blocks: int, instructions: bool = true) =
+  ## K/S: AES-256 round keys. src/dst: `blocks` independent 16-byte blocks.
+  when cpuWaysBuilt:
+    if instructions and cpuHasAes:
+      ecbNi(K, src, dst, blocks)
+      return
+  ecbSliced(S, src, dst, blocks)

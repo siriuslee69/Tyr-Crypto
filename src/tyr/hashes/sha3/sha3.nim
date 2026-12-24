@@ -39,6 +39,10 @@ const
   shakeDomainSuffix = 0x1f'u8
   shake128RateBytes* = 168
   shake256RateBytes* = 136
+  keccakXof512RateBytes* = 72
+    ## Tyr's non-NIST Keccak-f[1600] XOF rate: 576-bit rate, 1024-bit capacity
+    ## (same capacity as SHA3-512, using the 0x1f SHAKE domain separator so it
+    ## is domain-separated from SHA3-512's 0x06 and SHAKE256's 136-byte rate).
   keccakLaneBytes = 8
   keccakRoundConstants: array[24, uint64] = [
     0x0000000000000001'u64, 0x0000000000008082'u64,
@@ -737,6 +741,12 @@ proc shake256AbsorbOnce*(S: var Sha3State, A: openArray[byte]) {.inline, raises:
   absorbFinalPartsWithDomain(S, shake256RateBytes, shakeDomainSuffix, A)
   keccakF1600Ref(S)
 
+proc keccakXof512AbsorbOnce*(S: var Sha3State, A: openArray[byte]) {.inline, raises: [].} =
+  ## Absorb `A` into a Keccak-f[1600] sponge with c = 1024 bits (r = 72 bytes).
+  S = default(Sha3State)
+  absorbFinalPartsWithDomain(S, keccakXof512RateBytes, shakeDomainSuffix, A)
+  keccakF1600Ref(S)
+
 template shake256OneBlockAlignedInto*(dst, msg: untyped) =
   ## Specialized SHAKE256 path for one-block, 8-byte-aligned inputs.
   ## SPHINCS hits this shape constantly for `pub_seed || addr || input`.
@@ -962,6 +972,42 @@ proc shake128*(A: openArray[byte], outLen: int): seq[byte] =
     raise newException(ValueError, "shake128 output length must be >= 0")
   result = newSeq[byte](outLen)
   shake128Into(result, A)
+
+proc keccakXof512Into*(dst: var openArray[byte], A: openArray[byte]) {.gcsafe.} =
+  ## Keccak-f[1600] XOF with c = 1024 bits (r = 72 bytes, 512-bit collision
+  ## resistance) into a preallocated output buffer. Not a FIPS 202 name.
+  otterSpan("sha3.keccakXof512Into"):
+    var
+      S: Sha3State = default(Sha3State)
+    keccakXof512AbsorbOnce(S, A)
+    squeezeBytesState(S, dst, keccakXof512RateBytes)
+    secureClearPod(S)
+
+proc keccakXof512Into*(dst: var openArray[byte], A0, A1: openArray[byte]) {.gcsafe.} =
+  ## Keccak-f[1600] c = 1024 XOF over `A0 || A1` without concatenating inputs.
+  otterSpan("sha3.keccakXof512Into"):
+    var
+      S: Sha3State = default(Sha3State)
+    absorbFinalPartsWithDomain(S, keccakXof512RateBytes, shakeDomainSuffix, A0, A1)
+    keccakF1600Ref(S)
+    squeezeBytesState(S, dst, keccakXof512RateBytes)
+    secureClearPod(S)
+
+proc keccakXof512WordsLeInto*(dst: var openArray[uint16], A: openArray[byte]) {.gcsafe.} =
+  ## Keccak-f[1600] c = 1024 XOF over `A` into little-endian 16-bit words.
+  otterSpan("sha3.keccakXof512WordsLeInto"):
+    var
+      S: Sha3State = default(Sha3State)
+    keccakXof512AbsorbOnce(S, A)
+    squeezeWordsLeInto(S, dst, keccakXof512RateBytes)
+    secureClearPod(S)
+
+proc keccakXof512*(A: openArray[byte], outLen: int): seq[byte] =
+  ## Keccak-f[1600] c = 1024 XOF over `A` with arbitrary `outLen`.
+  if outLen < 0:
+    raise newException(ValueError, "keccakXof512 output length must be >= 0")
+  result = newSeq[byte](outLen)
+  keccakXof512Into(result, A)
 
 proc sha3_224Into*(dst: var openArray[byte], A: openArray[byte]) =
   ## Hash `A` with SHA3-224 into a caller-owned buffer.

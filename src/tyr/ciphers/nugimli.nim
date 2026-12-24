@@ -33,11 +33,13 @@
 ##   types    widths, round counts, chunk swap
 ##   core     the round steps and the five calls above
 ##   domain   deriveCascade (tagged SHAKE256)
+##   sponge   forward-only XOF, keyed tag, and stream cipher (EXPERIMENTAL)
 ##   scalar_box / simd_box   the Gimli box, portable and SSE2/NEON
 ## Review and measurements: docs/NUGIMLI_REVIEW.md.
 
 import ./nugimli/types
 import ./nugimli/domain
 import ./nugimli/core
+import ./nugimli/sponge
 
-export types, domain, core
+export types, domain, core, sponge

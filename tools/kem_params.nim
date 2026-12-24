@@ -47,7 +47,7 @@
 import std/[math, os, strutils]
 
 const
-  dropBelow = 1e-100
+  dropBelow = 1e-220
 
 type
   Law = object
@@ -209,12 +209,13 @@ proc frodoTable*(sigma: float64): seq[int] =
 
 ## ╭⟢ failure rates
 
-proc frodoFailure*(T: openArray[int], n, logQ, B: int): float64 =
-  ## T/n/logQ/B: Frodo's table, dimension, log2 q and bits per number.
+proc frodoFailure*(T: openArray[int], n, logQ, B: int,
+    nbar: int = 8): float64 =
+  ## T/n/logQ/B/nbar: Frodo's table, dimension, log2 q, bits per cell, grid size.
   var
     chi: Law = frodoLaw(T)
     e: Law = sumOf(sumOfMany(productOf(chi, chi), 2 * n), chi)
-  result = 64.0 * tailBeyond(e, float64(1 shl (logQ - B - 1)) - 0.5)
+  result = float64(nbar * nbar) * tailBeyond(e, float64(1 shl (logQ - B - 1)) - 0.5)
 
 proc mlkemFailure*(k, eta1, eta2, du, dv: int): float64 =
   ## k/eta1/eta2/du/dv: rank, the two noise widths, the two compression widths.
@@ -279,7 +280,7 @@ proc strength*(q: float64, n, maxM: int, sE, sS: float64): Strength =
 
 proc bits(p: float64): string =
   ## p: a chance -> "2^-123.4".
-  result = if p <= 0.0: "below 2^-330" else: "2^" & formatFloat(log2(p), ffDecimal, 1)
+  result = if p <= 0.0: "below 2^-730" else: "2^" & formatFloat(log2(p), ffDecimal, 1)
 
 proc row(name, failure: string, s: Strength, size: string) =
   ## one printed line
@@ -287,13 +288,15 @@ proc row(name, failure: string, s: Strength, size: string) =
     formatFloat(s.classical, ffDecimal, 0).align(7),
     formatFloat(s.quantum, ffDecimal, 0).align(7), "   ", size
 
-proc frodoRow(name: string, T: openArray[int], n, logQ, B: int) =
-  ## one Frodo set: table, dimension, log2 q, bits per number.
+proc frodoRow(name: string, T: openArray[int], n, logQ, B: int,
+    nbar: int = 8, seedBytes: int = 16) =
+  ## one Frodo set: table, dimension, log2 q, bits per number, grid width.
   var
     sd: float64 = sqrt(variance(frodoLaw(T)))
-  row(name, bits(frodoFailure(T, n, logQ, B)),
-    strength(pow(2.0, float64(logQ)), n, n + 8, sd, sd),
-    "sigma " & formatFloat(sd, ffDecimal, 3) & ", key " & $((n * 8 * logQ) div 8 + 16) & " B")
+  row(name, bits(frodoFailure(T, n, logQ, B, nbar)),
+    strength(pow(2.0, float64(logQ)), n, n + nbar, sd, sd),
+    "sigma " & formatFloat(sd, ffDecimal, 3) & ", B=" & $B &
+      ", nbar=" & $nbar & ", key " & $((n * nbar * logQ) div 8 + seedBytes) & " B")
 
 proc mlkemRow(name: string, k, eta1, eta2, du, dv: int) =
   ## one ML-KEM set.
@@ -345,6 +348,9 @@ proc main() =
       frodoRow("Frodo-" & $n & " sigma " & formatFloat(sigma, ffDecimal, 2),
         frodoTable(sigma), n, 16, 4)
       sigma = sigma - 0.05
+  echo "-- FrodoKEM, 512-bit secret (nbar=16, B=2, 32-byte seedA)"
+  frodoRow("Frodo-2688-S512 sigma 2.00", frodoTable(2.00), 2688, 16, 2, 16, 32)
+  frodoRow("Frodo-5376-S512 sigma 1.60", frodoTable(1.60), 5376, 16, 2, 16, 32)
   echo "-- ML-KEM, larger rank"
   for k in [8, 16]:
     for c in [(2, 2, 11, 5), (1, 1, 11, 5), (1, 1, 10, 4), (1, 1, 11, 4), (1, 1, 11, 6),

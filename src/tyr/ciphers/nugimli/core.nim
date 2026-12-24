@@ -103,6 +103,18 @@ proc cascadeRoundConstant[N: static[int]](S: var array[N, uint32],
   S[0] = S[0] xor d xor r
   S[N - 1] = S[N - 1] xor rotateLeftBits(d xor uint32(N), int(r and 31'u32))
 
+proc swapChunkBlocksUnchecked[N: static[int]](S: var array[N, uint32],
+    a, b, c: int) {.inline, role: {helper}.} =
+  ## S: state. a/b/c: disjoint in-bounds butterfly blocks (guaranteed by caller).
+  var
+    i: int = 0
+    ao: int = a * nugimliChunkWords
+    bo: int = b * nugimliChunkWords
+    n: int = c * nugimliChunkWords
+  while i < n:
+    swap(S[ao + i], S[bo + i])
+    i = i + 1
+
 proc cascadeButterfly[N: static[int]](S: var array[N, uint32], r: uint32)
     {.inline, role: {helper}.} =
   ## S/r: state and public round. Blocks of d = 2^((r-1) mod log2(chunks))
@@ -114,7 +126,7 @@ proc cascadeButterfly[N: static[int]](S: var array[N, uint32], r: uint32)
     d: int = 1 shl int((r - 1'u32) mod uint32(logChunks))
     c: int = 0
   while c < chunks:
-    swapChunkBlocks(S, c, c + d, d)
+    swapChunkBlocksUnchecked(S, c, c + d, d)
     c = c + d * 2
 
 proc cascadeForwardRound[N: static[int]](S: var array[N, uint32], r: uint32,

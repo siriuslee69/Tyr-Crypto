@@ -77,6 +77,8 @@ proc shakeIntoForParams(p: FrodoParams, dst: var openArray[byte], A: openArray[b
     shake128Into(dst, A)
   of fxShake256:
     shake256Into(dst, A)
+  of fxKeccak512:
+    keccakXof512Into(dst, A)
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `shakeWordsLeIntoForParams`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc shakeWordsLeIntoForParams(p: FrodoParams, dst: var openArray[uint16], A: openArray[byte]) =
@@ -89,14 +91,16 @@ proc shakeWordsLeIntoForParams(p: FrodoParams, dst: var openArray[uint16], A: op
     clearBytes(t)
   of fxShake256:
     shake256WordsLeInto(dst, A)
+  of fxKeccak512:
+    keccakXof512WordsLeInto(dst, A)
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `useOptimizedAesStreamPath`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc useOptimizedAesStreamPath(p: FrodoParams): bool {.inline.} =
   ## Paper note: FrodoKEM's public matrix A can be regenerated from seed_A.
   ## This gate selects the streaming AES path instead of materializing A, per
   ## `2016-0659_frodo_take_off_the_ring.pdf` and the FrodoKEM standard proposal.
-  result = p.matrixGenerator == fmgAes128 and p.nbar == 8 and
-    p.stripeStep == 8 and (p.n mod 8) == 0
+  result = (p.matrixGenerator == fmgAes128 or p.matrixGenerator == fmgAes256) and
+    (p.nbar == 8 or p.nbar == 16) and p.stripeStep == 8 and (p.n mod 8) == 0
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `qMask`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc qMask(p: FrodoParams): uint16 {.inline.} =
@@ -663,6 +667,15 @@ proc generateFourRowsBulkDynamic(ctx: Aes128OpenSslCtx,
   encryptBlocksPublicFast(ctx, blocksIn, blocksOut)
   decodeAesBlocksLe(dst, blocksOut)
 
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; AES-256 bulk row generation for `generateFourRowsBulkDynamic`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc generateFourRowsBulkDynamic(ctx: Aes256Ctx,
+    blocksIn: var openArray[AesBlock],
+    blocksOut: var openArray[AesBlock],
+    rowStart, n: int, dst: var openArray[uint16]) =
+  updateFourRowBlocks(blocksIn, rowStart, n)
+  encryptBlocksPublicFast(ctx, blocksIn, blocksOut)
+  decodeAesBlocksLe(dst, blocksOut)
+
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `generateColStripeBulkTDynamic`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc generateColStripeBulkTDynamic(p: FrodoParams, ctx: Aes128Ctx,
     blocksIn: var openArray[AesBlock],
@@ -676,6 +689,15 @@ proc generateColStripeBulkTDynamic(p: FrodoParams, ctx: Aes128Ctx,
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `generateColStripeBulkTDynamic`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc generateColStripeBulkTDynamic(p: FrodoParams, ctx: Aes128OpenSslCtx,
+    blocksIn: var openArray[AesBlock],
+    blocksOut: var openArray[AesBlock],
+    colStart, n: int, dstT: var openArray[uint16]) =
+  updateColStripeBlocks(blocksIn, colStart, n)
+  encryptBlocksPublicFast(ctx, blocksIn, blocksOut)
+  decodeAesBlocksLeTransposedModQ(p, dstT, blocksOut, n)
+
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; AES-256 bulk column-stripe generation for `generateColStripeBulkTDynamic`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc generateColStripeBulkTDynamic(p: FrodoParams, ctx: Aes256Ctx,
     blocksIn: var openArray[AesBlock],
     blocksOut: var openArray[AesBlock],
     colStart, n: int, dstT: var openArray[uint16]) =
@@ -979,8 +1001,9 @@ when defined(aesni):
 when defined(avx2):
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateAsBlock4x8Avx2`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateAsBlock4x8Avx2(aRows: openArray[uint16],
-      s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int) =
-    ## Paper note: this accumulates four generated A rows against eight secret
+      s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int,
+      nbar: int = 8) =
+    ## Paper note: this accumulates four generated A rows against `nbar` secret
     ## columns with AVX2 madd, the core streamed `A*s+e` performance path.
     var
       sums {.align: 32.}: array[32, uint32]
@@ -997,7 +1020,7 @@ when defined(avx2):
       acc2: navx.M256i = default(navx.M256i)
       acc3: navx.M256i = default(navx.M256i)
     col = 0
-    while col < 8:
+    while col < nbar:
       sOff = col * strideN
       acc0 = navx.mm256_setzero_si256()
       acc1 = navx.mm256_setzero_si256()
@@ -1019,19 +1042,20 @@ when defined(avx2):
       navx.mm256_store_si256(cast[pointer](addr sums[8]), acc1)
       navx.mm256_store_si256(cast[pointer](addr sums[16]), acc2)
       navx.mm256_store_si256(cast[pointer](addr sums[24]), acc3)
-      result[outOff + 0 * 8 + col] = result[outOff + 0 * 8 + col] + uint16(
+      result[outOff + 0 * nbar + col] = result[outOff + 0 * nbar + col] + uint16(
         sums[0] + sums[1] + sums[2] + sums[3] + sums[4] + sums[5] + sums[6] + sums[7])
-      result[outOff + 1 * 8 + col] = result[outOff + 1 * 8 + col] + uint16(
+      result[outOff + 1 * nbar + col] = result[outOff + 1 * nbar + col] + uint16(
         sums[8] + sums[9] + sums[10] + sums[11] + sums[12] + sums[13] + sums[14] + sums[15])
-      result[outOff + 2 * 8 + col] = result[outOff + 2 * 8 + col] + uint16(
+      result[outOff + 2 * nbar + col] = result[outOff + 2 * nbar + col] + uint16(
         sums[16] + sums[17] + sums[18] + sums[19] + sums[20] + sums[21] + sums[22] + sums[23])
-      result[outOff + 3 * 8 + col] = result[outOff + 3 * 8 + col] + uint16(
+      result[outOff + 3 * nbar + col] = result[outOff + 3 * nbar + col] + uint16(
         sums[24] + sums[25] + sums[26] + sums[27] + sums[28] + sums[29] + sums[30] + sums[31])
       col = col + 1
 
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaStripe8Avx2`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateSaStripe8Avx2(aColsT: openArray[uint16],
-      s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int) =
+      s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int,
+      nbar: int = 8) =
     ## Paper note: this is the AVX2 core for transposed eight-column stripes in
     ## streamed `s*A+e`, using public-length loops and local reduction.
     var
@@ -1051,7 +1075,7 @@ when defined(avx2):
       acc2: navx.M256i = default(navx.M256i)
       acc3: navx.M256i = default(navx.M256i)
     row = 0
-    while row < 8:
+    while row < nbar:
       sOff = row * strideN
       rowOff = row * strideN + colStart
       col = 0
@@ -1090,31 +1114,33 @@ when defined(avx2):
 when defined(sse2):
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateAsBlock4x8Sse`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateAsBlock4x8Sse(aRows: openArray[uint16],
-      s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int) =
+      s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int,
+      nbar: int = 8) =
     var
       sums: array[4, uint16] = default(array[4, uint16])
       col: int = 0
       sOff: int = 0
     col = 0
-    while col < 8:
+    while col < nbar:
       sOff = col * strideN
       dot4RowsSse(aRows, s, sOff, strideN, sums)
-      result[outOff + 0 * 8 + col] = result[outOff + 0 * 8 + col] + sums[0]
-      result[outOff + 1 * 8 + col] = result[outOff + 1 * 8 + col] + sums[1]
-      result[outOff + 2 * 8 + col] = result[outOff + 2 * 8 + col] + sums[2]
-      result[outOff + 3 * 8 + col] = result[outOff + 3 * 8 + col] + sums[3]
+      result[outOff + 0 * nbar + col] = result[outOff + 0 * nbar + col] + sums[0]
+      result[outOff + 1 * nbar + col] = result[outOff + 1 * nbar + col] + sums[1]
+      result[outOff + 2 * nbar + col] = result[outOff + 2 * nbar + col] + sums[2]
+      result[outOff + 3 * nbar + col] = result[outOff + 3 * nbar + col] + sums[3]
       col = col + 1
 
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaStripe8Sse`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateSaStripe8Sse(aColsT: openArray[uint16],
-      s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int) =
+      s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int,
+      nbar: int = 8) =
     var
       sums: array[8, uint16] = default(array[8, uint16])
       row: int = 0
       sOff: int = 0
       rowOff: int = 0
     row = 0
-    while row < 8:
+    while row < nbar:
       sOff = row * strideN
       rowOff = row * strideN + colStart
       dot8ColsSse(s, sOff, strideN, aColsT, sums)
@@ -1164,31 +1190,33 @@ when defined(neon) or defined(arm64) or defined(aarch64):
 
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateAsBlock4x8Neon`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateAsBlock4x8Neon(aRows: openArray[uint16],
-      s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int) =
+      s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int,
+      nbar: int = 8) =
     var
       sums: array[4, uint16] = default(array[4, uint16])
       col: int = 0
       sOff: int = 0
     col = 0
-    while col < 8:
+    while col < nbar:
       sOff = col * strideN
       dot4RowsNeon(aRows, s, sOff, strideN, sums)
-      result[outOff + 0 * 8 + col] = result[outOff + 0 * 8 + col] + sums[0]
-      result[outOff + 1 * 8 + col] = result[outOff + 1 * 8 + col] + sums[1]
-      result[outOff + 2 * 8 + col] = result[outOff + 2 * 8 + col] + sums[2]
-      result[outOff + 3 * 8 + col] = result[outOff + 3 * 8 + col] + sums[3]
+      result[outOff + 0 * nbar + col] = result[outOff + 0 * nbar + col] + sums[0]
+      result[outOff + 1 * nbar + col] = result[outOff + 1 * nbar + col] + sums[1]
+      result[outOff + 2 * nbar + col] = result[outOff + 2 * nbar + col] + sums[2]
+      result[outOff + 3 * nbar + col] = result[outOff + 3 * nbar + col] + sums[3]
       col = col + 1
 
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaStripe8Neon`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateSaStripe8Neon(aColsT: openArray[uint16],
-      s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int) =
+      s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int,
+      nbar: int = 8) =
     var
       sums: array[8, uint16] = default(array[8, uint16])
       row: int = 0
       sOff: int = 0
       rowOff: int = 0
     row = 0
-    while row < 8:
+    while row < nbar:
       sOff = row * strideN
       rowOff = row * strideN + colStart
       dot8ColsNeon(s, sOff, strideN, aColsT, sums)
@@ -1204,7 +1232,8 @@ when defined(neon) or defined(arm64) or defined(aarch64):
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateAsBlock4x8Scalar`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc accumulateAsBlock4x8Scalar(aRows: openArray[uint16],
-    s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int) =
+    s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int,
+    nbar: int = 8) =
   var
     row: int = 0
     col: int = 0
@@ -1212,9 +1241,9 @@ proc accumulateAsBlock4x8Scalar(aRows: openArray[uint16],
     sOff: int = 0
   row = 0
   while row < 4:
-    rowOff = outOff + row * 8
+    rowOff = outOff + row * nbar
     col = 0
-    while col < 8:
+    while col < nbar:
       sOff = col * strideN
       result[rowOff + col] = result[rowOff + col] +
         dotModQ16(aRows, s, row * strideN, sOff, strideN)
@@ -1223,14 +1252,15 @@ proc accumulateAsBlock4x8Scalar(aRows: openArray[uint16],
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaStripe8Scalar`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc accumulateSaStripe8Scalar(aColsT: openArray[uint16],
-    s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int) =
+    s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int,
+    nbar: int = 8) =
   var
     row: int = 0
     col: int = 0
     rowOff: int = 0
     sOff: int = 0
   row = 0
-  while row < 8:
+  while row < nbar:
     rowOff = row * strideN + colStart
     sOff = row * strideN
     col = 0
@@ -1242,45 +1272,47 @@ proc accumulateSaStripe8Scalar(aColsT: openArray[uint16],
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateAsBlock4x8Host`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc accumulateAsBlock4x8Host(aRows: openArray[uint16],
-    s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int) {.inline.} =
+    s: openArray[uint16], result: var openArray[uint16], outOff, strideN: int,
+    nbar: int = 8) {.inline.} =
   ## Paper note: this dispatch is the exact call boundary where streamed Frodo
   ## row products pick AVX2/NEON/SSE2/scalar accumulation.
   when defined(avx2):
-    accumulateAsBlock4x8Avx2(aRows, s, result, outOff, strideN)
+    accumulateAsBlock4x8Avx2(aRows, s, result, outOff, strideN, nbar)
   elif defined(neon) or defined(arm64) or defined(aarch64):
-    accumulateAsBlock4x8Neon(aRows, s, result, outOff, strideN)
+    accumulateAsBlock4x8Neon(aRows, s, result, outOff, strideN, nbar)
   elif defined(sse2):
-    accumulateAsBlock4x8Sse(aRows, s, result, outOff, strideN)
+    accumulateAsBlock4x8Sse(aRows, s, result, outOff, strideN, nbar)
   else:
-    accumulateAsBlock4x8Scalar(aRows, s, result, outOff, strideN)
+    accumulateAsBlock4x8Scalar(aRows, s, result, outOff, strideN, nbar)
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaStripe8Host`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc accumulateSaStripe8Host(aColsT: openArray[uint16],
-    s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int) {.inline.} =
+    s: openArray[uint16], result: var openArray[uint16], colStart, strideN: int,
+    nbar: int = 8) {.inline.} =
   ## Paper note: this dispatch is the column-stripe analogue for streamed `s*A`,
   ## including the retained SSE-on-AVX2 trial flag for benchmark comparison.
   when defined(avx2) and defined(sse2) and defined(frodoAvx2SaStripeSse):
-    accumulateSaStripe8Sse(aColsT, s, result, colStart, strideN)
+    accumulateSaStripe8Sse(aColsT, s, result, colStart, strideN, nbar)
   elif defined(avx2):
-    accumulateSaStripe8Avx2(aColsT, s, result, colStart, strideN)
+    accumulateSaStripe8Avx2(aColsT, s, result, colStart, strideN, nbar)
   elif defined(neon) or defined(arm64) or defined(aarch64):
-    accumulateSaStripe8Neon(aColsT, s, result, colStart, strideN)
+    accumulateSaStripe8Neon(aColsT, s, result, colStart, strideN, nbar)
   elif defined(sse2):
-    accumulateSaStripe8Sse(aColsT, s, result, colStart, strideN)
+    accumulateSaStripe8Sse(aColsT, s, result, colStart, strideN, nbar)
   else:
-    accumulateSaStripe8Scalar(aColsT, s, result, colStart, strideN)
+    accumulateSaStripe8Scalar(aColsT, s, result, colStart, strideN, nbar)
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaRowScalar`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc accumulateSaRowScalar(aRow: openArray[uint16], s: openArray[uint16],
-    result: var openArray[uint16], matrixRow, strideN: int) =
-  ## Add one generated public A row to all eight rows of `s*A`.
+    result: var openArray[uint16], matrixRow, strideN: int, nbar: int = 8) =
+  ## Add one generated public A row to all `nbar` rows of `s*A`.
   var
     secretRow: int = 0
     col: int = 0
     factor: uint16 = 0
     outOff: int = 0
   secretRow = 0
-  while secretRow < 8:
+  while secretRow < nbar:
     factor = s[secretRow * strideN + matrixRow]
     outOff = secretRow * strideN
     col = 0
@@ -1292,7 +1324,7 @@ proc accumulateSaRowScalar(aRow: openArray[uint16], s: openArray[uint16],
 when defined(avx2):
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaRowAvx2`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateSaRowAvx2(aRow: openArray[uint16], s: openArray[uint16],
-      result: var openArray[uint16], matrixRow, strideN: int) =
+      result: var openArray[uint16], matrixRow, strideN: int, nbar: int = 8) =
     var
       secretRow: int = 0
       col: int = 0
@@ -1301,7 +1333,7 @@ when defined(avx2):
       aVec: navx.M256i = default(navx.M256i)
       outVec: navx.M256i = default(navx.M256i)
     secretRow = 0
-    while secretRow < 8:
+    while secretRow < nbar:
       outOff = secretRow * strideN
       factor = navx2.mm256_set1_epi16(cast[cshort](s[secretRow * strideN + matrixRow]))
       col = 0
@@ -1315,7 +1347,7 @@ when defined(avx2):
 
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaRows4Avx2`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateSaRows4Avx2(aRows: openArray[uint16], s: openArray[uint16],
-      result: var openArray[uint16], matrixRow, strideN: int) =
+      result: var openArray[uint16], matrixRow, strideN: int, nbar: int = 8) =
     ## Fuse four public Frodo rows so each secret/output vector is loaded once.
     var
       secretRow: int = 0
@@ -1332,7 +1364,7 @@ when defined(avx2):
       a3: navx.M256i = default(navx.M256i)
       outVec: navx.M256i = default(navx.M256i)
     secretRow = 0
-    while secretRow < 8:
+    while secretRow < nbar:
       outOff = secretRow * strideN
       secretOff = outOff + matrixRow
       factor0 = navx2.mm256_set1_epi16(cast[cshort](s[secretOff + 0]))
@@ -1357,7 +1389,7 @@ when defined(avx2):
 when defined(sse2):
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaRowSse`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateSaRowSse(aRow: openArray[uint16], s: openArray[uint16],
-      result: var openArray[uint16], matrixRow, strideN: int) =
+      result: var openArray[uint16], matrixRow, strideN: int, nbar: int = 8) =
     var
       secretRow: int = 0
       col: int = 0
@@ -1366,7 +1398,7 @@ when defined(sse2):
       aVec: nsse2.M128i = default(nsse2.M128i)
       outVec: nsse2.M128i = default(nsse2.M128i)
     secretRow = 0
-    while secretRow < 8:
+    while secretRow < nbar:
       outOff = secretRow * strideN
       factor = nsse2.mm_set1_epi16(cast[cshort](s[secretRow * strideN + matrixRow]))
       col = 0
@@ -1381,7 +1413,7 @@ when defined(sse2):
 when defined(neon) or defined(arm64) or defined(aarch64):
   ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaRowNeon`; pitfall: match scalar ranges, reductions, lane order, and fixed public loop bounds.
   proc accumulateSaRowNeon(aRow: openArray[uint16], s: openArray[uint16],
-      result: var openArray[uint16], matrixRow, strideN: int) =
+      result: var openArray[uint16], matrixRow, strideN: int, nbar: int = 8) =
     var
       secretRow: int = 0
       col: int = 0
@@ -1390,7 +1422,7 @@ when defined(neon) or defined(arm64) or defined(aarch64):
       aVec: uint16x8 = default(uint16x8)
       outVec: uint16x8 = default(uint16x8)
     secretRow = 0
-    while secretRow < 8:
+    while secretRow < nbar:
       outOff = secretRow * strideN
       factor = vmovq_n_u16(s[secretRow * strideN + matrixRow])
       col = 0
@@ -1404,30 +1436,30 @@ when defined(neon) or defined(arm64) or defined(aarch64):
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaRowHost`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc accumulateSaRowHost(aRow: openArray[uint16], s: openArray[uint16],
-    result: var openArray[uint16], matrixRow, strideN: int) {.inline.} =
+    result: var openArray[uint16], matrixRow, strideN: int, nbar: int = 8) {.inline.} =
   when defined(avx2):
-    accumulateSaRowAvx2(aRow, s, result, matrixRow, strideN)
+    accumulateSaRowAvx2(aRow, s, result, matrixRow, strideN, nbar)
   elif defined(neon) or defined(arm64) or defined(aarch64):
-    accumulateSaRowNeon(aRow, s, result, matrixRow, strideN)
+    accumulateSaRowNeon(aRow, s, result, matrixRow, strideN, nbar)
   elif defined(sse2):
-    accumulateSaRowSse(aRow, s, result, matrixRow, strideN)
+    accumulateSaRowSse(aRow, s, result, matrixRow, strideN, nbar)
   else:
-    accumulateSaRowScalar(aRow, s, result, matrixRow, strideN)
+    accumulateSaRowScalar(aRow, s, result, matrixRow, strideN, nbar)
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `accumulateSaRows4Host`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc accumulateSaRows4Host(aRows: openArray[uint16], s: openArray[uint16],
-    result: var openArray[uint16], matrixRow, strideN: int) {.inline.} =
+    result: var openArray[uint16], matrixRow, strideN: int, nbar: int = 8) {.inline.} =
   when defined(avx2) and not defined(frodoShakeSaSingleRow):
-    accumulateSaRows4Avx2(aRows, s, result, matrixRow, strideN)
+    accumulateSaRows4Avx2(aRows, s, result, matrixRow, strideN, nbar)
   else:
     accumulateSaRowHost(aRows.toOpenArray(0 * strideN, 1 * strideN - 1),
-      s, result, matrixRow + 0, strideN)
+      s, result, matrixRow + 0, strideN, nbar)
     accumulateSaRowHost(aRows.toOpenArray(1 * strideN, 2 * strideN - 1),
-      s, result, matrixRow + 1, strideN)
+      s, result, matrixRow + 1, strideN, nbar)
     accumulateSaRowHost(aRows.toOpenArray(2 * strideN, 3 * strideN - 1),
-      s, result, matrixRow + 2, strideN)
+      s, result, matrixRow + 2, strideN, nbar)
     accumulateSaRowHost(aRows.toOpenArray(3 * strideN, 4 * strideN - 1),
-      s, result, matrixRow + 3, strideN)
+      s, result, matrixRow + 3, strideN, nbar)
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; key generation, encapsulation/signing, and decapsulation/verification algorithms for `generateShakeRows`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc generateShakeRows(p: FrodoParams, rowStart, rowCount: int,
@@ -1440,7 +1472,10 @@ proc generateShakeRows(p: FrodoParams, rowStart, rowCount: int,
   while row < rowCount:
     rowInput[0] = byte((rowStart + row) and 0xff)
     rowInput[1] = byte(((rowStart + row) shr 8) and 0xff)
-    shake128Into(rowBytes, rowInput)
+    if p.matrixGenerator == fmgShake256:
+      shake256Into(rowBytes, rowInput)
+    else:
+      shake128Into(rowBytes, rowInput)
     rowOff = row * p.n
     bytesToWordsLeInto(rows.toOpenArray(rowOff, rowOff + p.n - 1), rowBytes)
     reduceWordsModQ(p, rows.toOpenArray(rowOff, rowOff + p.n - 1))
@@ -1460,7 +1495,7 @@ proc mulAddAsPlusEShakeStream(p: FrodoParams, seedA: openArray[byte],
   rowStart = 0
   while rowStart < p.n:
     generateShakeRows(p, rowStart, frodoRowsPerBlock, rowInput, rowBytes, rows)
-    accumulateAsBlock4x8Host(rows, s, result, rowStart * p.nbar, p.n)
+    accumulateAsBlock4x8Host(rows, s, result, rowStart * p.nbar, p.n, p.nbar)
     rowStart = rowStart + frodoRowsPerBlock
   reduceWordsModQ(p, result)
   clearBytes(rowInput)
@@ -1481,7 +1516,7 @@ proc mulAddSaPlusEShakeStream(p: FrodoParams, seedA: openArray[byte],
   matrixRow = 0
   while matrixRow < p.n:
     generateShakeRows(p, matrixRow, frodoRowsPerBlock, rowInput, rowBytes, rowWords)
-    accumulateSaRows4Host(rowWords, s, result, matrixRow, p.n)
+    accumulateSaRows4Host(rowWords, s, result, matrixRow, p.n, p.nbar)
     matrixRow = matrixRow + frodoRowsPerBlock
   reduceWordsModQ(p, result)
   clearBytes(rowInput)
@@ -1503,6 +1538,24 @@ proc fillAesStripe(p: FrodoParams, ctx: Aes128Ctx, A: var seq[uint16], i, j: int
   blk[2] = byte(j and 0xff)
   blk[3] = byte((j shr 8) and 0xff)
   enc = encryptBlockPublicFast(ctx, blk)
+  while k < p.stripeStep:
+    o = i * p.n + j + k
+    if o < A.len:
+      A[o] = reduceWordQ(p, loadU16Le(enc, k * 2))
+    k = k + 1
+
+## Reference: [FRODOKEM-20250929] AES-256 matrix generation, one stripe for `fillAes256Stripe`; pitfall: the block is (i, j) little-endian 16-bit, rest zero.
+proc fillAes256Stripe(p: FrodoParams, ctx: Aes256Ctx, A: var seq[uint16], i, j: int) {.inline.} =
+  var
+    blk: AesBlock = default(AesBlock)
+    enc: AesBlock = default(AesBlock)
+    k: int = 0
+    o: int = 0
+  blk[0] = byte(i and 0xff)
+  blk[1] = byte((i shr 8) and 0xff)
+  blk[2] = byte(j and 0xff)
+  blk[3] = byte((j shr 8) and 0xff)
+  enc = encryptBlock(ctx, blk)
   while k < p.stripeStep:
     o = i * p.n + j + k
     if o < A.len:
@@ -1531,7 +1584,20 @@ proc generateMatrixA(p: FrodoParams, seedA: openArray[byte]): seq[uint16] =
           fillAesStripe(p, ctx, result, i, j)
           j = j + p.stripeStep
         i = i + 1
-    of fmgShake128:
+    of fmgAes256:
+      var
+        ctx: Aes256Ctx = default(Aes256Ctx)
+      defer:
+        clear(ctx)
+      ctx.init(seedA)
+      i = 0
+      while i < p.n:
+        j = 0
+        while j < p.n:
+          fillAes256Stripe(p, ctx, result, i, j)
+          j = j + p.stripeStep
+        i = i + 1
+    of fmgShake128, fmgShake256:
       var
         rowInput: seq[byte] = newSeq[byte](2 + p.bytesSeedA)
         rowBytes: seq[byte] = newSeq[byte](2 * p.n)
@@ -1541,7 +1607,10 @@ proc generateMatrixA(p: FrodoParams, seedA: openArray[byte]): seq[uint16] =
       while i < p.n:
         rowInput[0] = byte(i and 0xff)
         rowInput[1] = byte((i shr 8) and 0xff)
-        shake128Into(rowBytes, rowInput)
+        if p.matrixGenerator == fmgShake256:
+          shake256Into(rowBytes, rowInput)
+        else:
+          shake128Into(rowBytes, rowInput)
         bytesToWordsLeInto(result.toOpenArray(i * p.n, (i + 1) * p.n - 1), rowBytes)
         reduceWordsModQ(p, result.toOpenArray(i * p.n, (i + 1) * p.n - 1))
         i = i + 1
@@ -1583,7 +1652,7 @@ proc mulAddAsPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
     if seedA.len != p.bytesSeedA:
       raise newException(ValueError, "invalid Frodo seed_A length")
     when not defined(frodoMaterializeShakeMatrix):
-      if p.matrixGenerator == fmgShake128:
+      if p.matrixGenerator == fmgShake128 or p.matrixGenerator == fmgShake256:
         return mulAddAsPlusEShakeStream(p, seedA, s, e)
     if not useOptimizedAesStreamPath(p):
       var
@@ -1594,6 +1663,25 @@ proc mulAddAsPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
     result = newSeq[uint16](p.n * p.nbar)
     if result.len > 0:
       copyMem(addr result[0], unsafeAddr e[0], result.len * sizeof(uint16))
+    if p.matrixGenerator == fmgAes256:
+      var
+        ctx: Aes256Ctx = default(Aes256Ctx)
+        blocksIn: seq[AesBlock] = newSeq[AesBlock](frodoRowsPerBlock * (p.n div 8))
+        blocksOut: seq[AesBlock] = newSeq[AesBlock](blocksIn.len)
+        aRow: seq[uint16] = newSeq[uint16](frodoRowsPerBlock * p.n)
+        i: int = 0
+      defer:
+        clear(ctx)
+      ctx.init(seedA)
+      initFourRowBlocksDynamic(blocksIn, p.n)
+      i = 0
+      while i < p.n:
+        generateFourRowsBulkDynamic(ctx, blocksIn, blocksOut, i, p.n, aRow)
+        reduceWordsModQ(p, aRow)
+        accumulateAsBlock4x8Host(aRow, s, result, i * p.nbar, p.n, p.nbar)
+        i = i + 4
+      reduceWordsModQ(p, result)
+      return result
     block openSslPath:
       var
         ctx: Aes128OpenSslCtx = default(Aes128OpenSslCtx)
@@ -1610,7 +1698,7 @@ proc mulAddAsPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
       while i < p.n:
         generateFourRowsBulkDynamic(ctx, blocksIn, blocksOut, i, p.n, aRow)
         reduceWordsModQ(p, aRow)
-        accumulateAsBlock4x8Host(aRow, s, result, i * p.nbar, p.n)
+        accumulateAsBlock4x8Host(aRow, s, result, i * p.nbar, p.n, p.nbar)
         i = i + 4
       reduceWordsModQ(p, result)
       return result
@@ -1627,7 +1715,7 @@ proc mulAddAsPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
       while i < p.n:
         generateFourRowsBulkDynamic(ctx, blocksIn, blocksOut, i, p.n, aRow)
         reduceWordsModQ(p, aRow)
-        accumulateAsBlock4x8Host(aRow, s, result, i * p.nbar, p.n)
+        accumulateAsBlock4x8Host(aRow, s, result, i * p.nbar, p.n, p.nbar)
         i = i + frodoRowsPerWideBlock
     else:
       var
@@ -1642,7 +1730,7 @@ proc mulAddAsPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
       while i < p.n:
         generateFourRowsBulkDynamic(ctx, blocksIn, blocksOut, i, p.n, aRow)
         reduceWordsModQ(p, aRow)
-        accumulateAsBlock4x8Host(aRow, s, result, i * p.nbar, p.n)
+        accumulateAsBlock4x8Host(aRow, s, result, i * p.nbar, p.n, p.nbar)
         i = i + 4
     reduceWordsModQ(p, result)
 
@@ -1686,7 +1774,7 @@ proc mulAddSaPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
     if seedA.len != p.bytesSeedA:
       raise newException(ValueError, "invalid Frodo seed_A length")
     when not defined(frodoMaterializeShakeMatrix):
-      if p.matrixGenerator == fmgShake128:
+      if p.matrixGenerator == fmgShake128 or p.matrixGenerator == fmgShake256:
         return mulAddSaPlusEShakeStream(p, seedA, s, e)
     if not useOptimizedAesStreamPath(p):
       var
@@ -1697,6 +1785,24 @@ proc mulAddSaPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
     result = newSeq[uint16](p.nbar * p.n)
     if result.len > 0:
       copyMem(addr result[0], unsafeAddr e[0], result.len * sizeof(uint16))
+    if p.matrixGenerator == fmgAes256:
+      var
+        ctx: Aes256Ctx = default(Aes256Ctx)
+        blocksIn: seq[AesBlock] = newSeq[AesBlock](p.n)
+        blocksOut: seq[AesBlock] = newSeq[AesBlock](p.n)
+        aColsT: seq[uint16] = newSeq[uint16](p.n * p.stripeStep)
+        kk: int = 0
+      defer:
+        clear(ctx)
+      ctx.init(seedA)
+      initColStripeBlocksDynamic(blocksIn, p.n)
+      kk = 0
+      while kk < p.n:
+        generateColStripeBulkTDynamic(p, ctx, blocksIn, blocksOut, kk, p.n, aColsT)
+        accumulateSaStripe8Host(aColsT, s, result, kk, p.n, p.nbar)
+        kk = kk + p.stripeStep
+      reduceWordsModQ(p, result)
+      return result
     block openSslPath:
       var
         ctx: Aes128OpenSslCtx = default(Aes128OpenSslCtx)
@@ -1712,7 +1818,7 @@ proc mulAddSaPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
       kk = 0
       while kk < p.n:
         generateColStripeBulkTDynamic(p, ctx, blocksIn, blocksOut, kk, p.n, aColsT)
-        accumulateSaStripe8Host(aColsT, s, result, kk, p.n)
+        accumulateSaStripe8Host(aColsT, s, result, kk, p.n, p.nbar)
         kk = kk + p.stripeStep
       reduceWordsModQ(p, result)
       return result
@@ -1728,7 +1834,7 @@ proc mulAddSaPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
       kk = 0
       while kk < p.n:
         generateColStripeBulkTDynamic(p, ctx, blocksIn, blocksOut, kk, p.n, aColsT)
-        accumulateSaStripe8Host(aColsT, s, result, kk, p.n)
+        accumulateSaStripe8Host(aColsT, s, result, kk, p.n, p.nbar)
         kk = kk + p.stripeStep
     else:
       var
@@ -1742,7 +1848,7 @@ proc mulAddSaPlusEStream(p: FrodoParams, seedA: openArray[byte], s, e: openArray
       kk = 0
       while kk < p.n:
         generateColStripeBulkTDynamic(p, ctx, blocksIn, blocksOut, kk, p.n, aColsT)
-        accumulateSaStripe8Host(aColsT, s, result, kk, p.n)
+        accumulateSaStripe8Host(aColsT, s, result, kk, p.n, p.nbar)
         kk = kk + p.stripeStep
     reduceWordsModQ(p, result)
 

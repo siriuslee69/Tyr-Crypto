@@ -7,11 +7,14 @@ type
   FrodoMatrixGenerator* = enum
     fmgAes128
     fmgShake128
+    fmgAes256
+    fmgShake256
 
-  ## SHAKE width used by the non-matrix Frodo XOF flows.
+  ## SHAKE/Keccak width used by the non-matrix Frodo XOF flows.
   FrodoXofKind* = enum
     fxShake128
     fxShake256
+    fxKeccak512
 
   ## Concrete FrodoKEM parameter family.
   FrodoVariant* = enum
@@ -25,6 +28,10 @@ type
     frodo2688shake
     frodo5376aes     ## Tyr's own: four times the dimension of 1344
     frodo5376shake
+    frodo2688s512aes   ## Tyr's own: n=2688, nbar=16, B=2, 512-bit secret, c=1024 Keccak XOF
+    frodo2688s512shake
+    frodo5376s512aes   ## Tyr's own: n=5376, nbar=16, B=2, 512-bit secret, c=1024 Keccak XOF
+    frodo5376s512shake
 
   ## Fixed parameter record for one FrodoKEM family member.
   FrodoParams* = object
@@ -55,18 +62,18 @@ type
 proc buildFrodoParams(name: string, n, logQ, extractedBits, cdfTableLen,
     publicKeyBytes, secretKeyBytes, ciphertextBytes, sharedSecretBytes: int,
     xofKind: FrodoXofKind, matrixGenerator: FrodoMatrixGenerator,
-    cdfTable: array[13, uint16]): FrodoParams =
+    cdfTable: array[13, uint16], nbar: int = 8, bytesSeedA: int = 16): FrodoParams =
   result = FrodoParams(
     name: name,
     n: n,
-    nbar: 8,
+    nbar: nbar,
     logQ: logQ,
     q: 1'u32 shl logQ,
     extractedBits: extractedBits,
     stripeStep: 8,
     parallelStep: 4,
-    bytesSeedA: 16,
-    bytesMu: (extractedBits * 8 * 8) div 8,
+    bytesSeedA: bytesSeedA,
+    bytesMu: (extractedBits * nbar * nbar) div 8,
     bytesPkHash: sharedSecretBytes,
     xofKind: xofKind,
     matrixGenerator: matrixGenerator,
@@ -76,9 +83,9 @@ proc buildFrodoParams(name: string, n, logQ, extractedBits, cdfTableLen,
     secretKeyBytes: secretKeyBytes,
     ciphertextBytes: ciphertextBytes,
     sharedSecretBytes: sharedSecretBytes,
-    matrixKeyBytes: 16,
-    keypairRandomBytes: 2 * sharedSecretBytes + 16,
-    encapsRandomBytes: (extractedBits * 8 * 8) div 8
+    matrixKeyBytes: bytesSeedA,
+    keypairRandomBytes: 2 * sharedSecretBytes + bytesSeedA,
+    encapsRandomBytes: (extractedBits * nbar * nbar) div 8
   )
 
 ## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; parameter-set tables for `buildFrodo640Aes`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
@@ -281,6 +288,106 @@ proc buildFrodo5376Shake(): FrodoParams =
       0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16]
   )
 
+## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
+## 2688 = 1344 x 2, nbar = 16, B = 2 -> 512-bit (64 B) shared secret and mu.
+## Wider threshold (8192) allows sigma = 2.00 with failure 2^-525.2 (< 2^-512)
+## and primal core-SVP beta 2232 (652 classical / 591 quantum bits). Uses Tyr's
+## c = 1024 Keccak-f[1600] XOF and a 32-byte matrix seed (AES-256 / SHAKE256).
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own 512-bit-secret set `buildFrodo2688S512Aes` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc buildFrodo2688S512Aes(): FrodoParams =
+  result = buildFrodoParams(
+    "frodo2688s512aes",
+    2688,
+    16,
+    2,
+    10,
+    86048,
+    172192,
+    86528,
+    64,
+    fxKeccak512,
+    fmgAes256,
+    [6535'u16, 18072'u16, 26001'u16, 30245'u16, 32014'u16, 32588'u16,
+      32733'u16, 32762'u16, 32766'u16, 32767'u16, 0'u16, 0'u16, 0'u16],
+    nbar = 16,
+    bytesSeedA = 32
+  )
+
+## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
+## 2688 = 1344 x 2, nbar = 16, B = 2 -> 512-bit (64 B) shared secret and mu.
+## Wider threshold (8192) allows sigma = 2.00 with failure 2^-525.2 (< 2^-512)
+## and primal core-SVP beta 2232 (652 classical / 591 quantum bits). Uses Tyr's
+## c = 1024 Keccak-f[1600] XOF and a 32-byte matrix seed (SHAKE256).
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own 512-bit-secret set `buildFrodo2688S512Shake` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc buildFrodo2688S512Shake(): FrodoParams =
+  result = buildFrodoParams(
+    "frodo2688s512shake",
+    2688,
+    16,
+    2,
+    10,
+    86048,
+    172192,
+    86528,
+    64,
+    fxKeccak512,
+    fmgShake256,
+    [6535'u16, 18072'u16, 26001'u16, 30245'u16, 32014'u16, 32588'u16,
+      32733'u16, 32762'u16, 32766'u16, 32767'u16, 0'u16, 0'u16, 0'u16],
+    nbar = 16,
+    bytesSeedA = 32
+  )
+
+## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
+## 5376 = 1344 x 4, nbar = 16, B = 2 -> 512-bit (64 B) shared secret and mu.
+## Wider threshold (8192) allows sigma = 1.60 with failure 2^-657.0 (< 2^-512)
+## and primal core-SVP beta 4640 (1355 classical / 1230 quantum bits). Uses Tyr's
+## c = 1024 Keccak-f[1600] XOF and a 32-byte matrix seed (AES-256).
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own 512-bit-secret set `buildFrodo5376S512Aes` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc buildFrodo5376S512Aes(): FrodoParams =
+  result = buildFrodoParams(
+    "frodo5376s512aes",
+    5376,
+    16,
+    2,
+    8,
+    172064,
+    344224,
+    172544,
+    64,
+    fxKeccak512,
+    fmgAes256,
+    [8169'u16, 21611'u16, 29092'u16, 31910'u16, 32628'u16, 32751'u16,
+      32766'u16, 32767'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16],
+    nbar = 16,
+    bytesSeedA = 32
+  )
+
+## Tyr's own set, not part of the FrodoKEM standard: no outside test values exist.
+## 5376 = 1344 x 4, nbar = 16, B = 2 -> 512-bit (64 B) shared secret and mu.
+## Wider threshold (8192) allows sigma = 1.60 with failure 2^-657.0 (< 2^-512)
+## and primal core-SVP beta 4640 (1355 classical / 1230 quantum bits). Uses Tyr's
+## c = 1024 Keccak-f[1600] XOF and a 32-byte matrix seed (SHAKE256).
+## Reference: [FRODOKEM-20250929] parameter tables and the FrodoKEM keygen, encapsulation, and decapsulation algorithms; Tyr's own 512-bit-secret set `buildFrodo5376S512Shake` (chosen by tools/kem_params.nim, see docs/research/larger_kems.md); pitfall: preserve the cited equations, fixed bounds, and representation invariants.
+proc buildFrodo5376S512Shake(): FrodoParams =
+  result = buildFrodoParams(
+    "frodo5376s512shake",
+    5376,
+    16,
+    2,
+    8,
+    172064,
+    344224,
+    172544,
+    64,
+    fxKeccak512,
+    fmgShake256,
+    [8169'u16, 21611'u16, 29092'u16, 31910'u16, 32628'u16, 32751'u16,
+      32766'u16, 32767'u16, 0'u16, 0'u16, 0'u16, 0'u16, 0'u16],
+    nbar = 16,
+    bytesSeedA = 32
+  )
+
 const frodoParamsTable*: array[FrodoVariant, FrodoParams] = [
   frodo640aes: buildFrodo640Aes(),
   frodo640shake: buildFrodo640Shake(),
@@ -291,7 +398,11 @@ const frodoParamsTable*: array[FrodoVariant, FrodoParams] = [
   frodo2688aes: buildFrodo2688Aes(),
   frodo2688shake: buildFrodo2688Shake(),
   frodo5376aes: buildFrodo5376Aes(),
-  frodo5376shake: buildFrodo5376Shake()
+  frodo5376shake: buildFrodo5376Shake(),
+  frodo2688s512aes: buildFrodo2688S512Aes(),
+  frodo2688s512shake: buildFrodo2688S512Shake(),
+  frodo5376s512aes: buildFrodo5376S512Aes(),
+  frodo5376s512shake: buildFrodo5376S512Shake()
 ]
 
 const

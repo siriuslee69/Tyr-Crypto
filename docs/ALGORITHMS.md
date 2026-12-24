@@ -20,7 +20,9 @@ All symmetric primitives are **pure Nim** implementations under `src/tyr/ciphers
 | **BLAKE3** | 1024-bit state | 256-bit (extendable) | yes | yes | yes | Keyed/derive-key modes, XOF |
 | **SHA3-224/256/384/512** | 1600-bit sponge | 224/256/384/512 | yes | yes | yes | FIPS 202 |
 | **SHAKE128/256** | 1600-bit sponge | arbitrary | yes | yes | yes | XOF |
+| **Keccak-1600 c=1024** (`keccakXof512`) | 1600-bit sponge (`r=72 B, c=128 B`) | arbitrary | scalar | scalar | scalar | Tyr's non-NIST 512-bit-collision XOF (`0x1f` domain) |
 | **Gimli** | 384-bit sponge | arbitrary | yes | yes | yes | Lightweight sponge |
+| **NuGimli Cascade** *(EXPERIMENTAL)* | 512/1024/2048-bit permutation + sponge | arbitrary | yes | yes | yes | Wide Gimli permutation + forward-only sponge XOF/stream/MAC; no independent cryptanalysis (see `docs/NUGIMLI_REVIEW.md`, `docs/research/nugimli_sponge_evaluation.md`) |
 | **ChaCha20** | 512-bit block | stream | yes | yes | yes | Four-block SSE2/NEON and eight-block AVX2 canonical APIs; scalar tails |
 | **XChaCha20** | 512-bit block | stream | yes | yes | yes | Same SIMD core after HChaCha20 derives the 192-bit-nonce subkey |
 | **Poly1305** | 16-byte blocks | 128-bit tag | yes | yes | yes | RFC 8439 MAC |
@@ -99,8 +101,12 @@ ss = SHA3-256( ssM | ssX | ctX | pkX | 5c 2e 2f 2f 5e 5c )
 | Frodo-2688-SHAKE *(Tyr's own)* | — | 43,024 | 86,096 | 43,136 | 32 |
 | Frodo-5376-AES *(Tyr's own)* | — | 86,032 | 172,112 | 86,144 | 32 |
 | Frodo-5376-SHAKE *(Tyr's own)* | — | 86,032 | 172,112 | 86,144 | 32 |
+| Frodo-2688-S512-AES *(Tyr's own, nbar=16)* | — | 86,048 | 172,192 | 86,528 | 64 |
+| Frodo-2688-S512-SHAKE *(Tyr's own, nbar=16)* | — | 86,048 | 172,192 | 86,528 | 64 |
+| Frodo-5376-S512-AES *(Tyr's own, nbar=16)* | — | 172,064 | 344,224 | 172,544 | 64 |
+| Frodo-5376-S512-SHAKE *(Tyr's own, nbar=16)* | — | 172,064 | 344,224 | 172,544 | 64 |
 
-- **Larger sets:** `frodo2688*` and `frodo5376*` are Tyr's own (outside `frodoStandard`, not part of the FrodoKEM standard); see [docs/research/larger_kems.md](research/larger_kems.md).
+- **Larger sets:** `frodo2688*`, `frodo5376*`, and the 512-bit-secret `frodo*s512*` sets (`nbar=16, B=2`, `c=1024` Keccak XOF, 32-byte AES-256 / SHAKE256 `seedA`) are Tyr's own (outside `frodoStandard`, not part of the FrodoKEM standard); see [docs/research/larger_kems.md](research/larger_kems.md).
 
 - **Security foundation:** Standard LWE (no structured lattice)
 - **Largest bandwidth** of all KEMs here, but **most conservative** hardness assumption

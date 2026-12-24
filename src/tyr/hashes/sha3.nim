@@ -26,3 +26,7 @@ proc shake256Tyr*(input: openArray[byte], outLen: int): seq[byte] {.inline.} =
 proc shake128Tyr*(input: openArray[byte], outLen: int): seq[byte] {.inline.} =
   ## Public name for the local SHAKE128 XOF.
   result = shake128(input, outLen)
+
+proc keccakXof512Tyr*(input: openArray[byte], outLen: int): seq[byte] {.inline.} =
+  ## Public name for Tyr's c = 1024 Keccak-f[1600] XOF (not a FIPS 202 name).
+  result = keccakXof512(input, outLen)

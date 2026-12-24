@@ -1,4 +1,35 @@
-Commit Message: TODO: close larger key exchanges (all 7 steps done, wired into Bifrost)
+Commit Message: FrodoKEM nbar=16 512-bit secrets (Keccak c=1024 XOF, AES-256 bulk), experimental NuGimli sponge & Otter NIST evaluation
+
+## 2026-12-24 FrodoKEM 512-bit-secret sets (`nbar=16`) & NuGimli sponge evaluation
+
+### 512-bit-secret FrodoKEM (`frodo2688s512{aes,shake}`, `frodo5376s512{aes,shake}`)
+- Added Tyr's `c = 1024` (`r = 72 B`, `0x1f` domain) Keccak-f[1600] XOF (`keccakXof512*`) in
+  `src/tyr/hashes/sha3/sha3.nim` + `src/tyr/hashes/sha3.nim` for 512-bit sponge collision/FO margin.
+- Added bulk AES-256 ECB (`ecbBlocks`, `encryptBlocksPublicFast` — 8-block AES-NI / 4-block
+  bitsliced) in `src/tyr/ciphers/aes/{aes256_bulk,aes_blocks}.nim`.
+- Generalized Frodo's streaming `A*s+e` and `s*A+e` kernels (AVX2, SSE2, NEON, scalar) to `nbar = 8 | 16`,
+  and added `fmgAes256`, `fmgShake256`, `fxKeccak512`, plus four `nbar = 16, B = 2` variants (`64 B`
+  shared secret, `32 B` `seedA`, failure `< 2^-512`):
+  - `frodo2688s512{aes,shake}`: `sigma = 2.00`, fail `2^-525.2`, `beta = 2232` (652 cl / 591 q),
+    `pk = 86,048 B`, `ct = 86,528 B`, native total `17.15 ms` (AES-256) / `92.78 ms` (SHAKE256).
+  - `frodo5376s512{aes,shake}`: `sigma = 1.60`, fail `2^-657.0`, `beta = 4640` (1355 cl / 1230 q),
+    `pk = 172,064 B`, `ct = 172,544 B`, native total `66.85 ms` (AES-256) / `368.1 ms` (SHAKE256).
+- Verified bit-for-bit parity across AVX2+AES-NI, SSE2, scalar (`-d:tyrSimd=scalar -d:tyrNoCpuWays`),
+  materialized SHAKE (`-d:frodoMaterializeShakeMatrix`), ARM64/NEON `nim check`, and pinned SHA-256
+  vectors in `evaluation/tests/test_frodo_large.nim`.
+
+### Experimental NuGimli sponge & Otter NIST SP 800-22 evaluation
+- Added forward-only `src/tyr/ciphers/nugimli/sponge.nim` (XOF/hash, keyed MAC, stream XOR for
+  `NuGimli512/1024/2048` with capacities `384 / 512 / 1024` bits, 32/64-byte keys, 24/32-byte nonces),
+  registered `evaluation/tests/test_nugimli_sponge.nim` in `run_desktop_tests_parallel.nim`.
+- Direct SIMD chunk load/store (`simd_box.nim`) + unchecked butterfly swap (`core.nim`) sped up raw
+  forward `cascadePermute` 2.7x–4.7x (`395 / 797 / 1,782 ns`) with 100% vector & model parity.
+- Added `evaluation/statistics/stat_wide_primitives.nim` and `docs/research/nugimli_sponge_evaluation.md`:
+  40-sequence Otter SP 800-22 core campaigns pass for all six primitives (`3..8 / 440`, 3-sigma band
+  `[0, 0.0242]`), `Frodo-2688-S512` secrets pass `11/11` (`min p = 0.1572`), Welch timing checks pass
+  (`|t| <= 2.11`), and throughput compares `Keccak-1600 c=1024` (`309 MiB/s`) vs `NuGimli-2048` sponge
+  (`62–64.5 MiB/s`). Also documented an Otter `overlappingTemplateTest` bug (`templates.nim` uses plain
+  Poisson instead of compound Poisson, causing `p = 0.0000` even on `SHAKE256`).
 
 ## 2026-12-24 Larger key exchanges (TODO "Larger key exchanges", steps 1–7 done)
 

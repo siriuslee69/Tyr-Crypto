@@ -44,3 +44,23 @@ suite "sha3 custom crypto":
     shake256SqueezeBlocksInto(S, out2561)
     check out2560 == out2561
     check @out2560 == shake256(msg, shake256RateBytes)
+
+  test "keccakXof512 (c=1024) is prefix-consistent and domain-separated":
+    let
+      msg = @[byte 'a', byte 'b', byte 'c']
+      out64 = keccakXof512(msg, 64)
+      out160 = keccakXof512(msg, 160)
+      sha3512 = sha3_512(msg)
+      shake256out = shake256(msg, 64)
+    var
+      splitOut: array[160, byte]
+      wordsOut: array[80, uint16]
+    check out64.len == 64
+    check out160[0 .. 63] == out64
+    check out64 != sha3512
+    check out64 != shake256out
+    keccakXof512Into(splitOut, msg[0 .. 0], msg[1 .. 2])
+    check @splitOut == out160
+    keccakXof512WordsLeInto(wordsOut, msg)
+    for i in 0 ..< wordsOut.len:
+      check wordsOut[i] == (uint16(out160[i * 2]) or (uint16(out160[i * 2 + 1]) shl 8))
