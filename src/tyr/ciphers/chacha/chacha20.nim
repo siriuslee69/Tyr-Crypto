@@ -1,5 +1,5 @@
 ## -----------------------------------------------------------------
-## ChaCha20 <- compile-time Tyr SIMD dispatch with a scalar fallback
+## ChaCha20 <- the way a build switch names, else what the CPU can do
 ## -----------------------------------------------------------------
 
 import ./chacha20_scalar as scalar

@@ -25,8 +25,7 @@ type
     akXChaCha20Sse2,
     akXChaCha20Avx2,
     akAesCtrScalar,
-    akAesCtrSse2,
-    akAesCtrAvx2,
+    akAesCtrAuto,
     akGimli,
     akGimliSse,
     akGimliSse4x,
@@ -47,8 +46,7 @@ const
     "xchacha20_sse2",
     "xchacha20_avx2",
     "aes_ctr_scalar",
-    "aes_ctr_sse2",
-    "aes_ctr_avx2",
+    "aes_ctr_auto",
     "gimli",
     "gimli_sse",
     "gimli_sse4x",
@@ -110,10 +108,7 @@ proc makeJobs(): seq[BenchJob] =
   when defined(avx2):
     addJob(akXChaCha20Avx2)
   addJob(akAesCtrScalar)
-  when defined(sse2):
-    addJob(akAesCtrSse2)
-  when defined(avx2):
-    addJob(akAesCtrAvx2)
+  addJob(akAesCtrAuto)
   addJob(akGimli)
   when declared(gimliPermuteSse):
     addJob(akGimliSse)

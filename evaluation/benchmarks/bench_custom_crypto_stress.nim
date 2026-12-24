@@ -108,7 +108,7 @@ proc worker(S: ptr WorkerState) {.thread.} =
       xchachaOut = xchacha20StreamSimd(S.xchachaKey, S.xchachaNonce,
         stressBytes, 0'u32, xcbAvx2)
       mixStream(xchachaOut, S.checksum)
-      aesOut = aesCtrXor(S.xchachaKey, S.aesNonce, S.aesInput, acbAvx2)
+      aesOut = aesCtrXor(S.xchachaKey, S.aesNonce, S.aesInput, acbAuto)
       mixStream(aesOut, S.checksum)
       blakeOut = blake3CompressAvx8(S.blakeCvs, S.blakeBlocks,
         S.operations, 64'u32, 0'u32)

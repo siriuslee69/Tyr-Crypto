@@ -237,7 +237,7 @@ proc runCiphers(W: Work, h: var uint64) {.role: {math}.} =
     aesOut: seq[byte] = @[]
   when defined(avx2):
     chachaOut = xchacha20StreamSimd(W.key, W.nonce, workBytes, 0'u32, xcbAvx2)
-    aesOut = aesCtrXor(W.key, W.aesNonce, W.data, acbAvx2)
+    aesOut = aesCtrXor(W.key, W.aesNonce, W.data, acbAuto)
   else:
     chachaOut = xchacha20Xor(W.key, W.nonce, 0'u32, W.data)
     aesOut = aesCtrXor(W.key, W.aesNonce, W.data, acbScalar)

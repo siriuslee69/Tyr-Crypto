@@ -1,12 +1,15 @@
+## ------------------------------------------------------------------
+## AES-256 in counter mode <- a stream of bytes from a key and a counter
+## ------------------------------------------------------------------
+##
+##   counter      ─▶ AES ─▶ 16 stream bytes ─▶ xor with bytes  0..15
+##   counter + 1  ─▶ AES ─▶ 16 stream bytes ─▶ xor with bytes 16..31
+##
+## The counter is one 128-bit number, highest byte first. It may never come round
+## to a value it already had: that is refused before a byte is written.
+
 import ./aes_core as aesCore
 import ../../helpers/secure_memory
-
-when defined(avx2):
-  import nimsimd/avx
-  import nimsimd/avx2
-
-when defined(sse2) or defined(neon) or defined(arm64) or defined(aarch64):
-  import simd_nexus/sequences/byte_streams as simdByteStreams
 
 const
   aesCtrBlockLen* = 16
@@ -16,11 +19,10 @@ type
   ByteSeq = seq[uint8]
 
   AesCtrBackend* = enum
+    ## acbAuto: the CPU's AES instructions when it has them.
+    ## acbScalar: the portable way, on any CPU (the bytes are the same).
     acbAuto,
-    acbScalar,
-    acbSse2,
-    acbNeon,
-    acbAvx2
+    acbScalar
 
   AesCtrState* = object
     ctx: Aes256Ctx
@@ -35,20 +37,6 @@ proc clear*(s: var AesCtrState) {.inline, raises: [], gcsafe.}
 proc aesCtrXorInPlace*(s: var AesCtrState, ps: var openArray[uint8],
     b: AesCtrBackend = acbAuto) {.gcsafe.}
 
-proc resolveBackend(b: AesCtrBackend): AesCtrBackend =
-  case b
-  of acbAuto:
-    when defined(avx2):
-      result = acbAvx2
-    elif defined(sse2):
-      result = acbSse2
-    elif defined(neon) or defined(arm64) or defined(aarch64):
-      result = acbNeon
-    else:
-      result = acbScalar
-  else:
-    result = b
-
 proc initCounter(ns: openArray[uint8]): AesBlock =
   var
     c: AesBlock
@@ -58,20 +46,6 @@ proc initCounter(ns: openArray[uint8]): AesBlock =
     c[i] = ns[i]
     i = i + 1
   result = c
-
-proc incrementCounter(c: var AesBlock): bool =
-  ## Increment the counter as a big-endian 128-bit integer (CTR standard).
-  var
-    i: int = 0
-    carry: uint16 = 1
-    v: uint16 = 0
-  i = c.len - 1
-  while i >= 0 and carry != 0:
-    v = uint16(c[i]) + carry
-    c[i] = uint8(v and 0xff)
-    carry = (v shr 8) and 0x1
-    i = i - 1
-  result = carry != 0
 
 proc load64Be(A: openArray[uint8], o: int): uint64 {.inline.} =
   var
@@ -142,18 +116,6 @@ proc xorBlockScalarInPlace(bs: var openArray[uint8], ks: openArray[uint8],
     bs[o + i] = bs[o + i] xor ks[i]
     i = i + 1
 
-when defined(avx2):
-  proc xorBlockAvx2InPlace(bs: var openArray[uint8], ks: openArray[uint8],
-      o: int) =
-    var
-      vp: M256i
-      vk: M256i
-      vr: M256i
-    vp = mm256_loadu_si256(cast[pointer](unsafeAddr bs[o]))
-    vk = mm256_loadu_si256(cast[pointer](unsafeAddr ks[0]))
-    vr = mm256_xor_si256(vp, vk)
-    mm256_storeu_si256(cast[pointer](unsafeAddr bs[o]), vr)
-
 proc aesCtrXor*(k, n, ps: openArray[uint8], b: AesCtrBackend = acbAuto): ByteSeq =
   var
     s: AesCtrState
@@ -189,83 +151,44 @@ proc clear*(s: var AesCtrState) {.inline, raises: [], gcsafe.} =
   ## End a streaming operation by wiping its expanded key and counter.
   secureClearPod(s)
 
-when defined(avx2):
-  proc nextKeystream32(s: var AesCtrState, ks32: var array[32, uint8]) {.inline, gcsafe.} =
-    ## s: AES-CTR state; its counter moves on by two blocks.
-    ## ks32: receives  [ AES(counter) 16 | AES(counter + 1) 16 ].
-    var
-      ks0: AesBlock = default(AesBlock)
-      ks1: AesBlock = default(AesBlock)
-      wrapped0: bool = false
-      wrapped1: bool = false
-    ks0 = aesCore.encryptBlock(s.ctx, s.counter)
-    wrapped0 = incrementCounter(s.counter)   # always advance the counter
-    ks1 = aesCore.encryptBlock(s.ctx, s.counter)
-    wrapped1 = incrementCounter(s.counter)
-    s.exhausted = s.exhausted or wrapped0 or wrapped1
-    copyMem(addr ks32[0], addr ks0[0], 16)
-    copyMem(addr ks32[16], addr ks1[0], 16)
-    secureClearBytes(ks0)
-    secureClearBytes(ks1)
+proc advance(c: var AesBlock, blocks: int): bool =
+  ## The counter moved on by `blocks`; true when it came round to 0.
+  var
+    high: uint64 = load64Be(c, 0)
+    low: uint64 = load64Be(c, 8)
+    next: uint64 = low + uint64(blocks)
+    i: int = 0
+  if next < low:
+    high = high + 1
+    result = high == 0
+  while i < 8:
+    c[i] = uint8((high shr (56 - i * 8)) and 0xff)
+    c[8 + i] = uint8((next shr (56 - i * 8)) and 0xff)
+    i = i + 1
 
 proc aesCtrXorInPlace*(s: var AesCtrState, ps: var openArray[uint8],
     b: AesCtrBackend) {.gcsafe.} =
-  ## s: AES-CTR streaming state.
-  ## ps: data to transform in-place.
-  ## b: backend selection.
+  ## s: the stream; the next call goes on where this one stops.
+  ## ps: bytes changed in place.
+  ## b: which way (see AesCtrBackend).
   var
-    ks0: AesBlock
     offset: int = 0
+    blocks: int = 0
     take: int = 0
-    backend: AesCtrBackend
-  when defined(avx2):
-    var
-      ks32: array[32, uint8] = default(array[32, uint8])
-  defer:
-    secureClearBytes(ks0)
-    when defined(avx2):
-      secureClearBytes(ks32)
   requireAesCtrStateRange(s, ps.len)
   while offset < ps.len and s.keystreamOffset < aesCtrBlockLen:
     ps[offset] = ps[offset] xor s.keystream[s.keystreamOffset]
     s.keystreamOffset = s.keystreamOffset + 1
     offset = offset + 1
-  backend = resolveBackend(b)
-  case backend
-  of acbAvx2:
-    when defined(avx2):
-      while offset + 32 <= ps.len:
-        nextKeystream32(s, ks32)
-        xorBlockAvx2InPlace(ps, ks32, offset)
-        offset = offset + 32
-    else:
-      discard
-  of acbSse2:
-    when defined(sse2):
-      while offset + 16 <= ps.len:
-        ks0 = aesCore.encryptBlock(s.ctx, s.counter)
-        s.exhausted = incrementCounter(s.counter) or s.exhausted   # counter always moves
-        simdByteStreams.xorBytes16InPlace(ps, offset, ks0, 0)
-        offset = offset + 16
-    else:
-      discard
-  of acbNeon:
-    when defined(neon) or defined(arm64) or defined(aarch64):
-      while offset + 16 <= ps.len:
-        ks0 = aesCore.encryptBlock(s.ctx, s.counter)
-        s.exhausted = incrementCounter(s.counter) or s.exhausted   # counter always moves
-        simdByteStreams.xorBytes16InPlace(ps, offset, ks0, 0)
-        offset = offset + 16
-    else:
-      discard
-  else:
-    discard
-  while offset < ps.len:
+  blocks = (ps.len - offset) div aesCtrBlockLen
+  if blocks > 0:
+    s.ctx.ctrXorBlocks(load64Be(s.counter, 0), load64Be(s.counter, 8), ps, offset,
+      blocks, b == acbAuto)
+    s.exhausted = advance(s.counter, blocks) or s.exhausted
+    offset = offset + blocks * aesCtrBlockLen
+  take = ps.len - offset
+  if take > 0:
     s.keystream = aesCore.encryptBlock(s.ctx, s.counter)
-    if incrementCounter(s.counter):
-      s.exhausted = true
-    s.keystreamOffset = 0
-    take = min(aesCtrBlockLen, ps.len - offset)
+    s.exhausted = advance(s.counter, 1) or s.exhausted
     xorBlockScalarInPlace(ps, s.keystream, offset, take)
     s.keystreamOffset = take
-    offset = offset + take

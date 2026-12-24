@@ -254,17 +254,11 @@ proc expandKey256(key: openArray[uint8]): array[aesRoundKeysLen256, uint8] =
       temp[1] = temp[2]
       temp[2] = temp[3]
       temp[3] = t0
-      temp[0] = subByte(temp[0])
-      temp[1] = subByte(temp[1])
-      temp[2] = subByte(temp[2])
-      temp[3] = subByte(temp[3])
+      sboxBytes(temp)
       temp[0] = temp[0] xor rcon[rconIter]
       rconIter = rconIter + 1
     elif (bytesGenerated mod aesKeyLen256) == 16:
-      temp[0] = subByte(temp[0])
-      temp[1] = subByte(temp[1])
-      temp[2] = subByte(temp[2])
-      temp[3] = subByte(temp[3])
+      sboxBytes(temp)
     j = 0
     while j < 4:
       result[bytesGenerated] = result[bytesGenerated - aesKeyLen256] xor temp[j]
@@ -274,6 +268,7 @@ proc expandKey256(key: openArray[uint8]): array[aesRoundKeysLen256, uint8] =
 proc init*(ctx: var Aes256Ctx, key: openArray[uint8]) =
   clear(ctx)
   ctx.roundKeys = expandKey256(key)
+  ctx.sliced = sliceKeys(ctx.roundKeys)
   ctx.initialized = true
 
 proc encryptBlock*(ctx: Aes128Ctx, input: AesBlock): AesBlock =
@@ -558,18 +553,20 @@ when defined(aesni):
       i = i + 1
 
 proc encryptBlock*(ctx: Aes256Ctx, input: AesBlock): AesBlock =
-  var state = input
+  ## One block; for many, `ctrBlocks` costs far less.
   requireInitialized(ctx)
-  addRoundKey(state, ctx.roundKeys, 0)
-  var round: int = 1
-  round = 1
-  while round < aesNr256:
-    subBytes(state)
-    shiftRows(state)
-    mixColumns(state)
-    addRoundKey(state, ctx.roundKeys, round)
-    round = round + 1
-  subBytes(state)
-  shiftRows(state)
-  addRoundKey(state, ctx.roundKeys, aesNr256)
-  result = state
+  result = input
+  when cpuWaysBuilt:
+    if cpuHasAes:
+      blockNi(ctx.roundKeys, cast[BytePtr](addr result[0]))
+      return
+  blockSliced(ctx.sliced, cast[BytePtr](addr result[0]))
+
+proc ctrXorBlocks*(ctx: Aes256Ctx, high, low: uint64, A: var openArray[uint8],
+    at, blocks: int, instructions = true) =
+  ## A[at ..]: whole blocks, each xored with the cipher of its counter. high/low:
+  ## the first counter. instructions: false keeps to the portable way.
+  requireInitialized(ctx)
+  if blocks > 0:
+    ctrBlocks(ctx.roundKeys, ctx.sliced, high, low, cast[BytePtr](addr A[at]), blocks,
+      instructions)

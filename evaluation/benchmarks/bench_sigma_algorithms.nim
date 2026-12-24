@@ -12,10 +12,8 @@ proc runAlgo(kind: AlgoKind) =
     discard xchacha20StreamSimd(benchKey32, benchNonce24, benchBytes, b = xcbAvx2)
   of akAesCtrScalar:
     discard aesCtrXor(benchKey32, benchAesNonce16, benchInput, acbScalar)
-  of akAesCtrSse2:
-    discard aesCtrXor(benchKey32, benchAesNonce16, benchInput, acbSse2)
-  of akAesCtrAvx2:
-    discard aesCtrXor(benchKey32, benchAesNonce16, benchInput, acbAvx2)
+  of akAesCtrAuto:
+    discard aesCtrXor(benchKey32, benchAesNonce16, benchInput, acbAuto)
   of akGimli:
     var s = baseState
     gimliPermute(s)

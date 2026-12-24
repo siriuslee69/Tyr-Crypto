@@ -367,22 +367,11 @@ proc buildSymmetricSpecs(msgLen: int, notes: var seq[string]): seq[BenchSpec] =
       ctx.key32, ctx.nonce16, ctx.msg, custom_aes_ctr.acbScalar)
     mixBytes(outBytes)
   )
-  when defined(sse2):
-    addByteSpec(result, "aes_ctr_sse2", msgLen, proc() =
-      var outBytes = custom_aes_ctr.aesCtrTyrXor(
-        ctx.key32, ctx.nonce16, ctx.msg, custom_aes_ctr.acbSse2)
-      mixBytes(outBytes)
-    )
-  else:
-    notes.add("aes_ctr_sse2 omitted (requires -d:sse2)")
-  when defined(avx2):
-    addByteSpec(result, "aes_ctr_avx2", msgLen, proc() =
-      var outBytes = custom_aes_ctr.aesCtrTyrXor(
-        ctx.key32, ctx.nonce16, ctx.msg, custom_aes_ctr.acbAvx2)
-      mixBytes(outBytes)
-    )
-  else:
-    notes.add("aes_ctr_avx2 omitted (requires -d:avx2)")
+  addByteSpec(result, "aes_ctr_auto", msgLen, proc() =
+    var outBytes = custom_aes_ctr.aesCtrTyrXor(
+      ctx.key32, ctx.nonce16, ctx.msg, custom_aes_ctr.acbAuto)
+    mixBytes(outBytes)
+  )
   addByteSpec(result, "gimli_stream", msgLen, proc() =
     var outBytes = custom_gimli_sponge.gimliTyrStreamXor(ctx.key32, ctx.nonce24, ctx.msg)
     mixBytes(outBytes)

@@ -1,7 +1,8 @@
-## ChaCha20 Scalar <- portable single-block fallback
+## ChaCha20 <- one block at a time; long inputs go through ./chacha20_wide first
 
 import std/bitops
 import ../../helpers/secure_memory
+import ./chacha20_wide
 
 const
   chacha20BlockSize* = 64
@@ -110,39 +111,6 @@ proc chacha20Block*(key: openArray[byte], nonce: openArray[byte], counter: uint3
   baseState = initChaCha20State(key, nonce)
   writeChaCha20Block(baseState, counter, result, 0)
 
-proc chacha20Xor*(key, nonce: openArray[byte], initialCounter: uint32, input: openArray[byte]): seq[byte] =
-  ## Encrypts/decrypts `input` with ChaCha20, returning a freshly allocated buffer.
-  var
-    blockCounter: uint32 = 0'u32
-    offset: int = 0
-    todo: int = 0
-    i: int = 0
-    blockBytes: array[chacha20BlockSize, byte]
-    baseState: ChaCha20State
-  defer:
-    secureClearBytes(blockBytes)
-    secureClearPod(baseState)
-  requireChaCha20Inputs(key, nonce)
-  requireChaCha20BlockRange(initialCounter, input.len)
-  baseState = initChaCha20State(key, nonce)
-
-  result = newSeq[byte](input.len)
-  blockCounter = initialCounter
-  offset = 0
-  while offset < input.len:
-    writeChaCha20Block(baseState, blockCounter, blockBytes, 0)
-    blockCounter = blockCounter + 1'u32
-    todo = min(chacha20BlockSize, input.len - offset)
-    i = 0
-    while i < todo:
-      result[offset + i] = input[offset + i] xor blockBytes[i]
-      i = i + 1
-    offset += todo
-
-proc chacha20Xor*(key, nonce: openArray[byte], input: openArray[byte]): seq[byte] =
-  ## Convenience overload that starts from counter zero.
-  chacha20Xor(key, nonce, 0'u32, input)
-
 proc chacha20XorInPlace*(key, nonce: openArray[byte], initialCounter: uint32, buffer: var openArray[byte]) =
   ## In-place ChaCha20 transform to avoid an extra allocation.
   var
@@ -158,8 +126,9 @@ proc chacha20XorInPlace*(key, nonce: openArray[byte], initialCounter: uint32, bu
   requireChaCha20Inputs(key, nonce)
   requireChaCha20BlockRange(initialCounter, buffer.len)
   baseState = initChaCha20State(key, nonce)
-  blockCounter = initialCounter
-  offset = 0
+  baseState[12] = initialCounter
+  offset = wideXor(baseState, buffer)
+  blockCounter = initialCounter + uint32(offset div chacha20BlockSize)
   while offset < buffer.len:
     writeChaCha20Block(baseState, blockCounter, blockBytes, 0)
     blockCounter = blockCounter + 1'u32
@@ -169,6 +138,15 @@ proc chacha20XorInPlace*(key, nonce: openArray[byte], initialCounter: uint32, bu
       buffer[offset + i] = buffer[offset + i] xor blockBytes[i]
       i = i + 1
     offset += todo
+
+proc chacha20Xor*(key, nonce: openArray[byte], initialCounter: uint32, input: openArray[byte]): seq[byte] =
+  ## Encrypts/decrypts `input` with ChaCha20, returning a freshly allocated buffer.
+  result = @input
+  chacha20XorInPlace(key, nonce, initialCounter, result)
+
+proc chacha20Xor*(key, nonce: openArray[byte], input: openArray[byte]): seq[byte] =
+  ## Convenience overload that starts from counter zero.
+  chacha20Xor(key, nonce, 0'u32, input)
 
 proc chacha20Stream*(key, nonce: openArray[byte], length: int,
                      initialCounter: uint32 = 0'u32): seq[byte] =

@@ -201,17 +201,49 @@ suite "aes ctr":
       ctx.encrypt(msg, outBytes)
       check outBytes == c0
 
-  when defined(sse2):
-    test "sse2 boundary matrix matches scalar":
-      checkBackendBoundaries(acbSse2, [15, 16, 17])
-      checkCounterBoundary(acbSse2, 16, 17, 1)
+  test "AES-256 agrees with FIPS-197 and SP 800-38A":
+    var
+      ctx: Aes256Ctx
+      plain: AesBlock
+      want: AesBlock
+      i: int = 0
+    ctx.init(hexToBytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
+    while i < 16:
+      plain[i] = hexToBytes("00112233445566778899aabbccddeeff")[i]
+      want[i] = hexToBytes("8ea2b7ca516745bfeafc49904b496089")[i]
+      i = i + 1
+    check encryptBlock(ctx, plain) == want
+    for b in AesCtrBackend:
+      check aesCtrXor(
+        hexToBytes("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
+        hexToBytes("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"),
+        hexToBytes("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51" &
+          "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"), b) ==
+        hexToBytes("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5" &
+          "2b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6")
 
-  when defined(avx2):
-    test "avx2 boundary matrix matches scalar":
-      checkBackendBoundaries(acbAvx2, [31, 32, 33])
-      checkCounterBoundary(acbAvx2, 32, 33, 2)
+  test "the CPU's instructions and the portable way give the same bytes":
+    var L: seq[int] = @[]
+    for l in 0 .. 300:
+      L.add(l)
+    checkBackendBoundaries(acbAuto, L)
+    for c in [1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17]:
+      checkCounterBoundary(acbAuto, c * 16, c * 16 + 1, c)
+      checkCounterBoundary(acbScalar, c * 16, c * 16 + 1, c)
 
-  when defined(neon) or defined(arm64) or defined(aarch64):
-    test "neon boundary matrix matches scalar":
-      checkBackendBoundaries(acbNeon, [15, 16, 17])
-      checkCounterBoundary(acbNeon, 16, 17, 1)
+  test "the counter carries from its low half into its high half":
+    var
+      key = toBytes("0123456789abcdef0123456789abcdef")
+      nonce = hexToBytes("00000000000000fffffffffffffffffb")
+      whole = aesCtrXor(key, nonce, newSeq[byte](160), acbScalar)
+      ctx: Aes256Ctx
+      c: AesBlock
+      i: int = 0
+    check aesCtrXor(key, nonce, newSeq[byte](160), acbAuto) == whole
+    ctx.init(key)
+    while i < 16:
+      c[i] = nonce[i]
+      i = i + 1
+    for j in 0 ..< 10:
+      check @(encryptBlock(ctx, c)) == whole[j * 16 ..< j * 16 + 16]
+      incrementCounterBe(c)

@@ -1,4 +1,25 @@
-Commit Message: SHA-1 as its own module, for formats that cannot be spoken without it
+Commit Message: AES-256 and ChaCha20 use what the CPU can do, found when the program runs
+
+## 2026-12-24 AES-256 and ChaCha20, fast without a build switch
+
+Found by Geist: a sealed store wrote 2 MB/s. AES-256 scanned all 256 table entries for every byte.
+
+```text
+  32 MB, one core, i9-13900K, -d:release      before       now
+  ------------------------------------------  -----------  -------------------------------
+  AES-256 counter mode                        2 MB/s       2,100 MB/s (AES instructions)
+                                                           230 MB/s (any other CPU, bitsliced)
+  ChaCha20, no build switch                   239 MB/s     3,780 MB/s (AVX2)
+```
+
+- `helpers/cpu_ways.nim` asks the CPU once at the start; only single routines hold the instructions, so one
+  program runs everywhere. `ciphers/aes/aes256_bulk.nim`, `ciphers/chacha/chacha20_wide.nim` use it.
+- Both AES ways are constant time: no table is read at a secret place.
+- `AesCtrBackend` is `acbAuto` or `acbScalar`; `acbSse2`, `acbAvx2`, `acbNeon` are gone (they only widened the
+  last xor and still ran the slow cipher).
+- Checked: FIPS-197, SP 800-38A, RFC 8439; both ways against each other for 0..300 bytes and at the end of the
+  counter; the 34 test files that use a cipher pass. `test_all` and `test_backend_matrix` did not compile before
+  this change either (agents/TODO.md).
 
 ## 2026-12-24 `tyr/hashes/sha1`
 

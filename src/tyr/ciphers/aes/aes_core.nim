@@ -1,11 +1,13 @@
 ## ------------------------------------------------------
-## AES-256 Core <- Pure Nim AES block implementation
-## Default: constant-time S-box and branchless xtime.
-## Define -d:unsafeFastAes to use table lookups (unsafe).
+## AES core <- one block of AES-128 and AES-256, and the round keys
+## AES-256 is ./aes256_bulk: constant time and fast.
+## AES-128 has a constant-time S-box and branchless xtime; -d:unsafeFastAes
+## makes it use table lookups (unsafe).
 ## ------------------------------------------------------
 
 import std/[dynlib, os, strutils]
-import ../../helpers/secure_memory
+import ../../helpers/[cpu_ways, secure_memory]
+import ./aes256_bulk
 
 when defined(aesni):
   import nimsimd/sse2
@@ -27,7 +29,9 @@ type
     initialized: bool
 
   Aes256Ctx* = object
+    ## roundKeys: as bytes, for the CPU's instructions. sliced: for every other CPU.
     roundKeys: array[aesRoundKeysLen256, uint8]
+    sliced: Aes256Sliced
     initialized: bool
 
   EVP_CIPHER = object

@@ -16,3 +16,11 @@ An item that is done is removed here and named in PROGRESS.md.
   done when: `rsaPrivateOp` runs on fixed-width numbers, the way ecdsa_p256/mod256.nim does, and a "rsa" part of evaluate_secret_branches lists nothing but the finished signature.
   needs: nobody
   plan: generalise mod256.nim to n limbs (Montgomery multiply, fixed 4-bit window with masked reads) and use it for 1024 to 4096-bit moduli.
+
+- [ ] `test_all` and `test_backend_matrix` do not compile.
+  why: nobody notices when a routine they cover breaks.
+  start: nim check evaluation/tests/test_all.nim; nim check evaluation/tests/test_backend_matrix.nim
+  done when: both compile and pass.
+  needs: nobody
+  plan: `bikeTyrTryDecaps` is gone since the BIKE port (use `bikeTyrDecaps`); `OqsKem.length_public_key` left the
+    liboqs binding (bindings/liboqs.nim), take the length from the scheme's own constant.
