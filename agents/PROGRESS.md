@@ -22,8 +22,8 @@ The two HQC "before" figures are the plain build of today, which still works the
 - `helpers/wide_mul.nim`: 64 x 64 -> 128 bits; also under `macs/poly1305/poly1305_wide.nim`.
 - `kems/hqc/gf2x_clmul.nim`: the instruction PCLMULQDQ, asked of the CPU at start (`cpuHasClmul`).
 - BLAKE3 takes input up to 1 KB without a hasher, and 2 to 7 chunks in the eight-lane way.
-- Falcon still works out its fractions with whole numbers (about 5 ms per handshake). That is on
-  purpose: a processor's own fractions take a different time for some values, and these are secret.
+- Not touched: Falcon (about 5 ms per handshake). Most of its fractions are worked out with whole
+  numbers; only its FFT uses the processor's own, in the vector builds.
 - Checked: `test_wide_ways` (new), 1500 random Ed25519 keys and signatures old against new, HQC's
   official vectors, and each touched test file with and without `-d:tyrNoCpuWays -d:tyrSimd=scalar`.
 
