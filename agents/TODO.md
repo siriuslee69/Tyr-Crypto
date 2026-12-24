@@ -24,3 +24,10 @@ An item that is done is removed here and named in PROGRESS.md.
   needs: nobody
   plan: `bikeTyrTryDecaps` is gone since the BIKE port (use `bikeTyrDecaps`); `OqsKem.length_public_key` left the
     liboqs binding (bindings/liboqs.nim), take the length from the scheme's own constant.
+
+- [ ] Five routine bodies stand twice, and Otter's report on layout and families is not worked off (2026-12-24).
+  why: a fix in one copy is missing in the other. nistDrbgUpdate and initNistDrbg (bindings/pqclean_common.nim, helpers/common/pq_rng.nim), generateColStripeBulkT and generateFourRowsBulk (kems/frodo/operations.nim), unpackBits (kems/ntru/core.nim, kems/saber/core.nim).
+  start: ../Otter-RepoEvaluation/tools/agent_hooks/repo-check.sh . ; ../Otter-RepoEvaluation/tools/agent_hooks/otter-gate.sh --force .
+  done when: repo-check.sh prints no TWINS.
+  needs: nobody
+  plan: pqclean_common.nim imports pq_rng.nim; the Frodo pairs become one generic routine each; unpackBits moves to helpers/common. Run the KAT tests of each family after its step.

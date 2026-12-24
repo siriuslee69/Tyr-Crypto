@@ -15,11 +15,11 @@ type
     checksum: uint64
 
 var
-  seeds: array[corpusLen, seq[byte]]
-  messages: array[corpusLen, seq[byte]]
-  publicKeys: array[corpusLen, seq[byte]]
-  secretKeys: array[corpusLen, seq[byte]]
-  signatures: array[corpusLen, seq[byte]]
+  seeds: array[corpusLen, seq[byte]] = default(array[corpusLen, seq[byte]])
+  messages: array[corpusLen, seq[byte]] = default(array[corpusLen, seq[byte]])
+  publicKeys: array[corpusLen, seq[byte]] = default(array[corpusLen, seq[byte]])
+  secretKeys: array[corpusLen, seq[byte]] = default(array[corpusLen, seq[byte]])
+  signatures: array[corpusLen, seq[byte]] = default(array[corpusLen, seq[byte]])
   benchSink: uint64 = 0
 
 proc initCorpus() =
@@ -47,7 +47,7 @@ proc benchKeypair(): BenchRow =
   var
     i: int = 0
     idx: int = 0
-    start: MonoTime
+    start: MonoTime = default(MonoTime)
     elapsedNs: int64 = 0
   start = getMonoTime()
   while i < keyIterations:
@@ -64,7 +64,7 @@ proc benchSign(): BenchRow =
   var
     i: int = 0
     idx: int = 0
-    start: MonoTime
+    start: MonoTime = default(MonoTime)
     elapsedNs: int64 = 0
   start = getMonoTime()
   while i < signIterations:
@@ -81,7 +81,7 @@ proc benchVerify(): BenchRow =
   var
     i: int = 0
     idx: int = 0
-    start: MonoTime
+    start: MonoTime = default(MonoTime)
     elapsedNs: int64 = 0
     ok: bool = false
   start = getMonoTime()

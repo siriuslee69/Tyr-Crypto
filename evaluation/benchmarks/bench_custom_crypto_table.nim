@@ -119,7 +119,7 @@ var
 
 proc falconDeterministicCallback(random_array: ptr uint8, bytes_to_read: csize_t) {.cdecl.} =
   var
-    outBytes: ptr UncheckedArray[uint8]
+    outBytes: ptr UncheckedArray[uint8] = nil
     i: int = 0
   outBytes = cast[ptr UncheckedArray[uint8]](random_array)
   i = 0
@@ -257,8 +257,8 @@ proc calculateRate(spec: BenchSpec, totalTicks: int64): float64 =
 proc benchmarkSpec(spec: BenchSpec): BenchRow =
   var
     i: int = 0
-    startTime: MonoTime
-    stopTime: MonoTime
+    startTime: MonoTime = default(MonoTime)
+    stopTime: MonoTime = default(MonoTime)
   i = 0
   while i < spec.warmup:
     spec.run()
@@ -309,7 +309,7 @@ proc printTable(title, rateHeader: string, rows: seq[BenchRow], notes: seq[strin
     sorted: seq[BenchRow] = @[]
     i: int = 0
     rank: int = 0
-    winner: BenchRow
+    winner: BenchRow = default(BenchRow)
   sorted = @rows
   sorted.sort(rowCompare)
   echo ""
@@ -336,7 +336,7 @@ proc printTable(title, rateHeader: string, rows: seq[BenchRow], notes: seq[strin
 
 proc buildSymmetricSpecs(msgLen: int, notes: var seq[string]): seq[BenchSpec] =
   var
-    ctx: ByteBenchContext
+    ctx: ByteBenchContext = default(ByteBenchContext)
   ctx = initByteBenchContext(msgLen, 0x11 + (msgLen and 0xff))
   addByteSpec(result, "chacha20", msgLen, proc() =
     var outBytes = custom_chacha20.chacha20Xor(ctx.key32, ctx.nonce12, ctx.msg)
@@ -379,7 +379,7 @@ proc buildSymmetricSpecs(msgLen: int, notes: var seq[string]): seq[BenchSpec] =
 
 proc buildHashSpecs(msgLen: int, notes: var seq[string]): seq[BenchSpec] =
   var
-    ctx: ByteBenchContext
+    ctx: ByteBenchContext = default(ByteBenchContext)
   ctx = initByteBenchContext(msgLen, 0x71 + (msgLen and 0xff))
   discard notes
   addByteSpec(result, "blake3", msgLen, proc() =
@@ -405,7 +405,7 @@ proc buildHashSpecs(msgLen: int, notes: var seq[string]): seq[BenchSpec] =
 
 proc buildMacSpecs(msgLen: int, notes: var seq[string]): seq[BenchSpec] =
   var
-    ctx: ByteBenchContext
+    ctx: ByteBenchContext = default(ByteBenchContext)
   ctx = initByteBenchContext(msgLen, 0xC1 + (msgLen and 0xff))
   discard notes
   addByteSpec(result, "blake3_keyed_hash", msgLen, proc() =
@@ -444,7 +444,7 @@ proc buildMacSpecs(msgLen: int, notes: var seq[string]): seq[BenchSpec] =
 
 proc buildMlKemKeypairSpec(v: custom_mlkem.MlKemVariant, name: string): BenchSpec =
   var
-    seeds: seq[seq[byte]]
+    seeds: seq[seq[byte]] = @[]
     counter: int = 0
   seeds = makeCorpus(custom_mlkem.mlkemSymBytes, fastCorpusCount, 0x10 + ord(v) * 19)
   result.name = name
@@ -455,7 +455,7 @@ proc buildMlKemKeypairSpec(v: custom_mlkem.MlKemVariant, name: string): BenchSpe
   result.run = proc() =
     var
       idx: int = 0
-      kp: custom_mlkem.MlKemTyrKeypair
+      kp: custom_mlkem.MlKemTyrKeypair = default(custom_mlkem.MlKemTyrKeypair)
     idx = nextIndex(counter, seeds.len)
     kp = custom_mlkem.mlkemTyrKeypair(v, seeds[idx])
     mixBytes(kp.publicKey)
@@ -463,9 +463,9 @@ proc buildMlKemKeypairSpec(v: custom_mlkem.MlKemVariant, name: string): BenchSpe
 
 proc buildMlKemEncapsSpec(v: custom_mlkem.MlKemVariant, name: string): BenchSpec =
   var
-    kpSeed: seq[byte]
-    kp: custom_mlkem.MlKemTyrKeypair
-    seeds: seq[seq[byte]]
+    kpSeed: seq[byte] = @[]
+    kp: custom_mlkem.MlKemTyrKeypair = default(custom_mlkem.MlKemTyrKeypair)
+    seeds: seq[seq[byte]] = @[]
     counter: int = 0
   kpSeed = makePatternBytes(custom_mlkem.mlkemSymBytes, 0x50 + ord(v) * 19)
   kp = custom_mlkem.mlkemTyrKeypair(v, kpSeed)
@@ -478,7 +478,7 @@ proc buildMlKemEncapsSpec(v: custom_mlkem.MlKemVariant, name: string): BenchSpec
   result.run = proc() =
     var
       idx: int = 0
-      env: custom_mlkem.MlKemTyrCipher
+      env: custom_mlkem.MlKemTyrCipher = default(custom_mlkem.MlKemTyrCipher)
     idx = nextIndex(counter, seeds.len)
     env = custom_mlkem.mlkemTyrEncaps(v, kp.publicKey, seeds[idx])
     mixBytes(env.ciphertext)
@@ -486,10 +486,10 @@ proc buildMlKemEncapsSpec(v: custom_mlkem.MlKemVariant, name: string): BenchSpec
 
 proc buildMlKemDecapsSpec(v: custom_mlkem.MlKemVariant, name: string): BenchSpec =
   var
-    kpSeed: seq[byte]
-    kp: custom_mlkem.MlKemTyrKeypair
-    seeds: seq[seq[byte]]
-    envs: seq[custom_mlkem.MlKemTyrCipher]
+    kpSeed: seq[byte] = @[]
+    kp: custom_mlkem.MlKemTyrKeypair = default(custom_mlkem.MlKemTyrKeypair)
+    seeds: seq[seq[byte]] = @[]
+    envs: seq[custom_mlkem.MlKemTyrCipher] = @[]
     counter: int = 0
     i: int = 0
   kpSeed = makePatternBytes(custom_mlkem.mlkemSymBytes, 0x90 + ord(v) * 19)
@@ -508,15 +508,15 @@ proc buildMlKemDecapsSpec(v: custom_mlkem.MlKemVariant, name: string): BenchSpec
   result.run = proc() =
     var
       idx: int = 0
-      shared: seq[byte]
+      shared: seq[byte] = @[]
     idx = nextIndex(counter, envs.len)
     shared = custom_mlkem.mlkemTyrDecaps(v, kp.secretKey, envs[idx].ciphertext)
     mixBytes(shared)
 
 proc buildFrodoKeypairSpec(v: custom_frodo.FrodoVariant, name: string): BenchSpec =
   var
-    p: custom_frodo.FrodoParams
-    seeds: seq[seq[byte]]
+    p: custom_frodo.FrodoParams = default(custom_frodo.FrodoParams)
+    seeds: seq[seq[byte]] = @[]
     counter: int = 0
   p = params(v)
   seeds = makeCorpus(p.keypairRandomBytes, slowCorpusCount, 0x14 + ord(v) * 17)
@@ -528,7 +528,7 @@ proc buildFrodoKeypairSpec(v: custom_frodo.FrodoVariant, name: string): BenchSpe
   result.run = proc() =
     var
       idx: int = 0
-      kp: custom_frodo.FrodoTyrKeypair
+      kp: custom_frodo.FrodoTyrKeypair = default(custom_frodo.FrodoTyrKeypair)
     idx = nextIndex(counter, seeds.len)
     kp = custom_frodo.frodoTyrKeypair(v, seeds[idx])
     mixBytes(kp.publicKey)
@@ -536,10 +536,10 @@ proc buildFrodoKeypairSpec(v: custom_frodo.FrodoVariant, name: string): BenchSpe
 
 proc buildFrodoEncapsSpec(v: custom_frodo.FrodoVariant, name: string): BenchSpec =
   var
-    p: custom_frodo.FrodoParams
-    kpSeed: seq[byte]
-    kp: custom_frodo.FrodoTyrKeypair
-    mus: seq[seq[byte]]
+    p: custom_frodo.FrodoParams = default(custom_frodo.FrodoParams)
+    kpSeed: seq[byte] = @[]
+    kp: custom_frodo.FrodoTyrKeypair = default(custom_frodo.FrodoTyrKeypair)
+    mus: seq[seq[byte]] = @[]
     counter: int = 0
   p = params(v)
   kpSeed = makePatternBytes(p.keypairRandomBytes, 0x44 + ord(v) * 17)
@@ -553,7 +553,7 @@ proc buildFrodoEncapsSpec(v: custom_frodo.FrodoVariant, name: string): BenchSpec
   result.run = proc() =
     var
       idx: int = 0
-      env: custom_frodo.FrodoTyrCipher
+      env: custom_frodo.FrodoTyrCipher = default(custom_frodo.FrodoTyrCipher)
     idx = nextIndex(counter, mus.len)
     env = custom_frodo.frodoTyrEncaps(v, kp.publicKey, mus[idx])
     mixBytes(env.ciphertext)
@@ -561,11 +561,11 @@ proc buildFrodoEncapsSpec(v: custom_frodo.FrodoVariant, name: string): BenchSpec
 
 proc buildFrodoDecapsSpec(v: custom_frodo.FrodoVariant, name: string): BenchSpec =
   var
-    p: custom_frodo.FrodoParams
-    kpSeed: seq[byte]
-    kp: custom_frodo.FrodoTyrKeypair
-    mus: seq[seq[byte]]
-    envs: seq[custom_frodo.FrodoTyrCipher]
+    p: custom_frodo.FrodoParams = default(custom_frodo.FrodoParams)
+    kpSeed: seq[byte] = @[]
+    kp: custom_frodo.FrodoTyrKeypair = default(custom_frodo.FrodoTyrKeypair)
+    mus: seq[seq[byte]] = @[]
+    envs: seq[custom_frodo.FrodoTyrCipher] = @[]
     counter: int = 0
     i: int = 0
   p = params(v)
@@ -585,15 +585,15 @@ proc buildFrodoDecapsSpec(v: custom_frodo.FrodoVariant, name: string): BenchSpec
   result.run = proc() =
     var
       idx: int = 0
-      shared: seq[byte]
+      shared: seq[byte] = @[]
     idx = nextIndex(counter, envs.len)
     shared = custom_frodo.frodoTyrDecaps(v, kp.secretKey, envs[idx].ciphertext)
     mixBytes(shared)
 
 proc buildBikeKeypairSpec(v: custom_bike.BikeVariant, name: string): BenchSpec =
   var
-    p: custom_bike.BikeParams
-    seeds: seq[seq[byte]]
+    p: custom_bike.BikeParams = default(custom_bike.BikeParams)
+    seeds: seq[seq[byte]] = @[]
     counter: int = 0
   p = params(v)
   seeds = makeCorpus(p.keypairRandomBytes, slowCorpusCount, 0x18 + ord(v) * 17)
@@ -605,7 +605,7 @@ proc buildBikeKeypairSpec(v: custom_bike.BikeVariant, name: string): BenchSpec =
   result.run = proc() =
     var
       idx: int = 0
-      kp: custom_bike.BikeTyrKeypair
+      kp: custom_bike.BikeTyrKeypair = default(custom_bike.BikeTyrKeypair)
     idx = nextIndex(counter, seeds.len)
     kp = custom_bike.bikeTyrKeypair(v, seeds[idx])
     mixBytes(kp.publicKey)
@@ -613,10 +613,10 @@ proc buildBikeKeypairSpec(v: custom_bike.BikeVariant, name: string): BenchSpec =
 
 proc buildBikeEncapsSpec(v: custom_bike.BikeVariant, name: string): BenchSpec =
   var
-    p: custom_bike.BikeParams
-    kpSeed: seq[byte]
-    kp: custom_bike.BikeTyrKeypair
-    seeds: seq[seq[byte]]
+    p: custom_bike.BikeParams = default(custom_bike.BikeParams)
+    kpSeed: seq[byte] = @[]
+    kp: custom_bike.BikeTyrKeypair = default(custom_bike.BikeTyrKeypair)
+    seeds: seq[seq[byte]] = @[]
     counter: int = 0
   p = params(v)
   kpSeed = makePatternBytes(p.keypairRandomBytes, 0x48 + ord(v) * 17)
@@ -630,7 +630,7 @@ proc buildBikeEncapsSpec(v: custom_bike.BikeVariant, name: string): BenchSpec =
   result.run = proc() =
     var
       idx: int = 0
-      env: custom_bike.BikeTyrCipher
+      env: custom_bike.BikeTyrCipher = default(custom_bike.BikeTyrCipher)
     idx = nextIndex(counter, seeds.len)
     env = custom_bike.bikeTyrEncaps(v, kp.publicKey, seeds[idx])
     mixBytes(env.ciphertext)
@@ -638,11 +638,11 @@ proc buildBikeEncapsSpec(v: custom_bike.BikeVariant, name: string): BenchSpec =
 
 proc buildBikeDecapsSpec(v: custom_bike.BikeVariant, name: string): BenchSpec =
   var
-    p: custom_bike.BikeParams
-    kpSeed: seq[byte]
-    kp: custom_bike.BikeTyrKeypair
-    seeds: seq[seq[byte]]
-    envs: seq[custom_bike.BikeTyrCipher]
+    p: custom_bike.BikeParams = default(custom_bike.BikeParams)
+    kpSeed: seq[byte] = @[]
+    kp: custom_bike.BikeTyrKeypair = default(custom_bike.BikeTyrKeypair)
+    seeds: seq[seq[byte]] = @[]
+    envs: seq[custom_bike.BikeTyrCipher] = @[]
     counter: int = 0
     i: int = 0
   p = params(v)
@@ -662,14 +662,14 @@ proc buildBikeDecapsSpec(v: custom_bike.BikeVariant, name: string): BenchSpec =
   result.run = proc() =
     var
       idx: int = 0
-      shared: seq[byte]
+      shared: seq[byte] = @[]
     idx = nextIndex(counter, envs.len)
     shared = custom_bike.bikeTyrDecaps(v, kp.secretKey, envs[idx].ciphertext)
     mixBytes(shared)
 
 proc buildMcelieceKeypairSpec(v: custom_mceliece.McElieceVariant, name: string): BenchSpec =
   var
-    seeds: seq[seq[byte]]
+    seeds: seq[seq[byte]] = @[]
     counter: int = 0
   seeds = makeCorpus(32, slowCorpusCount, 0x1C + ord(v) * 17)
   result.name = name
@@ -680,7 +680,7 @@ proc buildMcelieceKeypairSpec(v: custom_mceliece.McElieceVariant, name: string):
   result.run = proc() =
     var
       idx: int = 0
-      kp: custom_mceliece.McElieceTyrKeypair
+      kp: custom_mceliece.McElieceTyrKeypair = default(custom_mceliece.McElieceTyrKeypair)
     idx = nextIndex(counter, seeds.len)
     kp = custom_mceliece.mcelieceTyrKeypair(v, seeds[idx])
     mixBytes(kp.publicKey)
@@ -688,8 +688,8 @@ proc buildMcelieceKeypairSpec(v: custom_mceliece.McElieceVariant, name: string):
 
 proc buildMcelieceEncapsSpec(v: custom_mceliece.McElieceVariant, name: string): BenchSpec =
   var
-    kpSeed: seq[byte]
-    kp: custom_mceliece.McElieceTyrKeypair
+    kpSeed: seq[byte] = @[]
+    kp: custom_mceliece.McElieceTyrKeypair = default(custom_mceliece.McElieceTyrKeypair)
   kpSeed = makePatternBytes(32, 0x4C + ord(v) * 17)
   kp = custom_mceliece.mcelieceTyrKeypair(v, kpSeed)
   result.name = name
@@ -704,9 +704,9 @@ proc buildMcelieceEncapsSpec(v: custom_mceliece.McElieceVariant, name: string): 
 
 proc buildMcelieceDecapsSpec(v: custom_mceliece.McElieceVariant, name: string): BenchSpec =
   var
-    kpSeed: seq[byte]
-    kp: custom_mceliece.McElieceTyrKeypair
-    envs: seq[custom_mceliece.McElieceTyrCipher]
+    kpSeed: seq[byte] = @[]
+    kp: custom_mceliece.McElieceTyrKeypair = default(custom_mceliece.McElieceTyrKeypair)
+    envs: seq[custom_mceliece.McElieceTyrCipher] = @[]
     counter: int = 0
     i: int = 0
   kpSeed = makePatternBytes(32, 0x8C + ord(v) * 17)
@@ -724,7 +724,7 @@ proc buildMcelieceDecapsSpec(v: custom_mceliece.McElieceVariant, name: string): 
   result.run = proc() =
     var
       idx: int = 0
-      shared: seq[byte]
+      shared: seq[byte] = @[]
     idx = nextIndex(counter, envs.len)
     shared = custom_mceliece.mcelieceTyrDecaps(v, kp.secretKey, envs[idx].ciphertext)
     mixBytes(shared)
@@ -781,7 +781,7 @@ proc appendFrodoDecapsSpecs(S: var seq[BenchSpec]) =
 proc appendFalconKeypairSpecs(S: var seq[BenchSpec], notes: var seq[string]) =
   var
     i: int = 0
-    rowName: string
+    rowName: string = ""
   i = 0
   while i < falconBenchVariants.len:
     if not falconBenchVariantEnabled(falconBenchVariants[i]):
@@ -807,7 +807,7 @@ proc appendFalconKeypairSpecs(S: var seq[BenchSpec], notes: var seq[string]) =
 proc appendFalconSignSpecs(S: var seq[BenchSpec], notes: var seq[string]) =
   var
     i: int = 0
-    rowName: string
+    rowName: string = ""
   i = 0
   while i < falconBenchVariants.len:
     if not falconBenchVariantEnabled(falconBenchVariants[i]):
@@ -833,7 +833,7 @@ proc appendFalconSignSpecs(S: var seq[BenchSpec], notes: var seq[string]) =
 proc appendFalconVerifySpecs(S: var seq[BenchSpec], notes: var seq[string]) =
   var
     i: int = 0
-    rowName: string
+    rowName: string = ""
   i = 0
   while i < falconBenchVariants.len:
     if not falconBenchVariantEnabled(falconBenchVariants[i]):
@@ -859,7 +859,7 @@ proc appendFalconVerifySpecs(S: var seq[BenchSpec], notes: var seq[string]) =
 proc appendFalconPrepareSpecs(S: var seq[BenchSpec], notes: var seq[string]) =
   var
     i: int = 0
-    rowName: string
+    rowName: string = ""
   i = 0
   while i < falconBenchVariants.len:
     if not falconBenchVariantEnabled(falconBenchVariants[i]):
@@ -885,7 +885,7 @@ proc appendFalconPrepareSpecs(S: var seq[BenchSpec], notes: var seq[string]) =
 proc appendFalconPreparedSignSpecs(S: var seq[BenchSpec], notes: var seq[string]) =
   var
     i: int = 0
-    rowName: string
+    rowName: string = ""
   i = 0
   while i < falconBenchVariants.len:
     if not falconBenchVariantEnabled(falconBenchVariants[i]):
@@ -943,10 +943,10 @@ proc buildKemDecapsSpecs(notes: var seq[string]): seq[BenchSpec] =
 
 proc buildDilithiumKeypairSpec(v: custom_dilithium.DilithiumVariant, name: string): BenchSpec =
   var
-    p: custom_dilithium.DilithiumParams
-    pk: seq[byte]
-    sk: seq[byte]
-    seeds: seq[seq[byte]]
+    p: custom_dilithium.DilithiumParams = default(custom_dilithium.DilithiumParams)
+    pk: seq[byte] = @[]
+    sk: seq[byte] = @[]
+    seeds: seq[seq[byte]] = @[]
     counter: int = 0
   p = params(v)
   pk = newSeq[byte](p.publicKeyBytes)
@@ -966,13 +966,13 @@ proc buildDilithiumKeypairSpec(v: custom_dilithium.DilithiumVariant, name: strin
 
 proc buildDilithiumSignSpec(v: custom_dilithium.DilithiumVariant, name: string): BenchSpec =
   var
-    p: custom_dilithium.DilithiumParams
-    pk: seq[byte]
-    sk: seq[byte]
-    msg: seq[byte]
-    sig: seq[byte]
-    seed: seq[byte]
-    rnds: seq[seq[byte]]
+    p: custom_dilithium.DilithiumParams = default(custom_dilithium.DilithiumParams)
+    pk: seq[byte] = @[]
+    sk: seq[byte] = @[]
+    msg: seq[byte] = @[]
+    sig: seq[byte] = @[]
+    seed: seq[byte] = @[]
+    rnds: seq[seq[byte]] = @[]
     counter: int = 0
   p = params(v)
   pk = newSeq[byte](p.publicKeyBytes)
@@ -995,13 +995,13 @@ proc buildDilithiumSignSpec(v: custom_dilithium.DilithiumVariant, name: string):
 
 proc buildDilithiumVerifySpec(v: custom_dilithium.DilithiumVariant, name: string): BenchSpec =
   var
-    p: custom_dilithium.DilithiumParams
-    pk: seq[byte]
-    sk: seq[byte]
-    msg: seq[byte]
-    sig: seq[byte]
-    seed: seq[byte]
-    rnd: seq[byte]
+    p: custom_dilithium.DilithiumParams = default(custom_dilithium.DilithiumParams)
+    pk: seq[byte] = @[]
+    sk: seq[byte] = @[]
+    msg: seq[byte] = @[]
+    sig: seq[byte] = @[]
+    seed: seq[byte] = @[]
+    rnd: seq[byte] = @[]
   p = params(v)
   pk = newSeq[byte](p.publicKeyBytes)
   sk = newSeq[byte](p.secretKeyBytes)
@@ -1025,9 +1025,9 @@ proc buildDilithiumVerifySpec(v: custom_dilithium.DilithiumVariant, name: string
 proc buildFalconKeypairSpec(v: custom_falcon.FalconVariant, b: custom_falcon.FalconBackend,
     name: string): BenchSpec =
   var
-    p: custom_falcon.FalconParams
-    pk: seq[byte]
-    sk: seq[byte]
+    p: custom_falcon.FalconParams = default(custom_falcon.FalconParams)
+    pk: seq[byte] = @[]
+    sk: seq[byte] = @[]
     counter: int = 0
     seedBase: int = 0
   p = params(v)
@@ -1051,10 +1051,10 @@ proc buildFalconKeypairSpec(v: custom_falcon.FalconVariant, b: custom_falcon.Fal
 proc buildFalconPrepareSpec(v: custom_falcon.FalconVariant, b: custom_falcon.FalconBackend,
     name: string): BenchSpec =
   var
-    p: custom_falcon.FalconParams
-    pk: seq[byte]
-    sk: seq[byte]
-    prepared: custom_falcon.FalconPreparedSecret
+    p: custom_falcon.FalconParams = default(custom_falcon.FalconParams)
+    pk: seq[byte] = @[]
+    sk: seq[byte] = @[]
+    prepared: custom_falcon.FalconPreparedSecret = default(custom_falcon.FalconPreparedSecret)
     seedBase: int = 0
   p = params(v)
   pk = newSeq[byte](p.publicKeyBytes)
@@ -1077,12 +1077,12 @@ proc buildFalconPrepareSpec(v: custom_falcon.FalconVariant, b: custom_falcon.Fal
 proc buildFalconSignSpec(v: custom_falcon.FalconVariant, b: custom_falcon.FalconBackend,
     name: string): BenchSpec =
   var
-    p: custom_falcon.FalconParams
-    pk: seq[byte]
-    sk: seq[byte]
-    sig: seq[byte]
+    p: custom_falcon.FalconParams = default(custom_falcon.FalconParams)
+    pk: seq[byte] = @[]
+    sk: seq[byte] = @[]
+    sig: seq[byte] = @[]
     sigLen: int = 0
-    msg: seq[byte]
+    msg: seq[byte] = @[]
     counter: int = 0
     seedBase: int = 0
     rndBase: int = 0
@@ -1112,13 +1112,13 @@ proc buildFalconSignSpec(v: custom_falcon.FalconVariant, b: custom_falcon.Falcon
 proc buildFalconSignPreparedSpec(v: custom_falcon.FalconVariant, b: custom_falcon.FalconBackend,
     name: string): BenchSpec =
   var
-    p: custom_falcon.FalconParams
-    pk: seq[byte]
-    sk: seq[byte]
-    prepared: custom_falcon.FalconPreparedSecret
-    sig: seq[byte]
+    p: custom_falcon.FalconParams = default(custom_falcon.FalconParams)
+    pk: seq[byte] = @[]
+    sk: seq[byte] = @[]
+    prepared: custom_falcon.FalconPreparedSecret = default(custom_falcon.FalconPreparedSecret)
+    sig: seq[byte] = @[]
     sigLen: int = 0
-    msg: seq[byte]
+    msg: seq[byte] = @[]
     counter: int = 0
     seedBase: int = 0
     rndBase: int = 0
@@ -1149,11 +1149,11 @@ proc buildFalconSignPreparedSpec(v: custom_falcon.FalconVariant, b: custom_falco
 proc buildFalconVerifySpec(v: custom_falcon.FalconVariant, b: custom_falcon.FalconBackend,
     name: string): BenchSpec =
   var
-    p: custom_falcon.FalconParams
-    pk: seq[byte]
-    sk: seq[byte]
-    sig: seq[byte]
-    msg: seq[byte]
+    p: custom_falcon.FalconParams = default(custom_falcon.FalconParams)
+    pk: seq[byte] = @[]
+    sk: seq[byte] = @[]
+    sig: seq[byte] = @[]
+    msg: seq[byte] = @[]
     seedBase: int = 0
     rndBase: int = 0
   p = params(v)
@@ -1182,8 +1182,8 @@ proc buildFalconVerifySpec(v: custom_falcon.FalconVariant, b: custom_falcon.Falc
 
 proc buildSphincsKeypairSpec(v: custom_sphincs.SphincsVariant, name: string): BenchSpec =
   var
-    p: custom_sphincs.SphincsParams
-    seeds: seq[seq[byte]]
+    p: custom_sphincs.SphincsParams = default(custom_sphincs.SphincsParams)
+    seeds: seq[seq[byte]] = @[]
     counter: int = 0
   p = params(v)
   seeds = makeCorpus(p.seedBytes, slowCorpusCount, 0x28 + ord(v) * 17)
@@ -1195,7 +1195,7 @@ proc buildSphincsKeypairSpec(v: custom_sphincs.SphincsVariant, name: string): Be
   result.run = proc() =
     var
       idx: int = 0
-      kp: custom_sphincs.SphincsTyrKeypair
+      kp: custom_sphincs.SphincsTyrKeypair = default(custom_sphincs.SphincsTyrKeypair)
     idx = nextIndex(counter, seeds.len)
     kp = custom_sphincs.sphincsTyrKeypair(v, seeds[idx])
     mixBytes(kp.publicKey)
@@ -1203,11 +1203,11 @@ proc buildSphincsKeypairSpec(v: custom_sphincs.SphincsVariant, name: string): Be
 
 proc buildSphincsSignSpec(v: custom_sphincs.SphincsVariant, name: string): BenchSpec =
   var
-    p: custom_sphincs.SphincsParams
-    seed: seq[byte]
-    kp: custom_sphincs.SphincsTyrKeypair
-    msg: seq[byte]
-    optrands: seq[seq[byte]]
+    p: custom_sphincs.SphincsParams = default(custom_sphincs.SphincsParams)
+    seed: seq[byte] = @[]
+    kp: custom_sphincs.SphincsTyrKeypair = default(custom_sphincs.SphincsTyrKeypair)
+    msg: seq[byte] = @[]
+    optrands: seq[seq[byte]] = @[]
     counter: int = 0
   p = params(v)
   seed = makePatternBytes(p.seedBytes, 0x48 + ord(v) * 17)
@@ -1222,19 +1222,19 @@ proc buildSphincsSignSpec(v: custom_sphincs.SphincsVariant, name: string): Bench
   result.run = proc() =
     var
       idx: int = 0
-      sig: seq[byte]
+      sig: seq[byte] = @[]
     idx = nextIndex(counter, optrands.len)
     sig = custom_sphincs.sphincsTyrSignDerand(v, msg, kp.secretKey, optrands[idx])
     mixBytes(sig)
 
 proc buildSphincsVerifySpec(v: custom_sphincs.SphincsVariant, name: string): BenchSpec =
   var
-    p: custom_sphincs.SphincsParams
-    seed: seq[byte]
-    kp: custom_sphincs.SphincsTyrKeypair
-    msg: seq[byte]
-    optrand: seq[byte]
-    sig: seq[byte]
+    p: custom_sphincs.SphincsParams = default(custom_sphincs.SphincsParams)
+    seed: seq[byte] = @[]
+    kp: custom_sphincs.SphincsTyrKeypair = default(custom_sphincs.SphincsTyrKeypair)
+    msg: seq[byte] = @[]
+    optrand: seq[byte] = @[]
+    sig: seq[byte] = @[]
   p = params(v)
   seed = makePatternBytes(p.seedBytes, 0xA8 + ord(v) * 17)
   kp = custom_sphincs.sphincsTyrKeypair(v, seed)
@@ -1327,9 +1327,9 @@ proc normalizeSectionName(s: string): string =
 
 proc collectRequestedSections(): seq[string] =
   var
-    raw: seq[string]
+    raw: seq[string] = @[]
     i: int = 0
-    name: string
+    name: string = ""
   raw = commandLineParams()
   i = 0
   while i < raw.len:

@@ -24,13 +24,6 @@ when defined(avx2):
 when defined(sse2) or defined(neon) or defined(arm64) or defined(aarch64):
   import simd_nexus/simd/[base_operations, generic_u32]
 
-proc load32Le(data: openArray[byte], offset: int): uint32 =
-  result =
-    (uint32(data[offset]) or
-    (uint32(data[offset + 1]) shl 8) or
-    (uint32(data[offset + 2]) shl 16) or
-    (uint32(data[offset + 3]) shl 24))
-
 when defined(sse2) or defined(neon) or defined(arm64) or defined(aarch64) or defined(avx2):
   const
     chachaBlockLen = 64
@@ -46,16 +39,6 @@ proc store32LeArr(dst: var array[32, byte], offset: int, value: uint32) =
   dst[offset + 1] = byte((value shr 8) and 0xff'u32)
   dst[offset + 2] = byte((value shr 16) and 0xff'u32)
   dst[offset + 3] = byte((value shr 24) and 0xff'u32)
-
-proc quarterRound(a, b, c, d: var uint32) {.inline.} =
-  a = a + b
-  d = rotateLeftBits(d xor a, 16)
-  c = c + d
-  b = rotateLeftBits(b xor c, 12)
-  a = a + b
-  d = rotateLeftBits(d xor a, 8)
-  c = c + d
-  b = rotateLeftBits(b xor c, 7)
 
 proc hchacha20(key, nonce: openArray[byte]): array[32, byte] =
   if key.len != 32:

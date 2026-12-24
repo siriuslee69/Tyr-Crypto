@@ -1,5 +1,5 @@
-import std/bitops
 import ./chacha20
+from ./chacha20_scalar import load32Le, store32Le, quarterRound
 
 import ../../helpers/secure_memory
 
@@ -7,29 +7,6 @@ const
   xchacha20NonceSize* = 24
   hchacha20InputSize = 16
   sigma = [0x61707865'u32, 0x3320646e'u32, 0x79622d32'u32, 0x6b206574'u32]
-
-proc load32Le(data: openArray[byte], offset: int): uint32 =
-  result =
-    (uint32(data[offset]) or
-    (uint32(data[offset + 1]) shl 8) or
-    (uint32(data[offset + 2]) shl 16) or
-    (uint32(data[offset + 3]) shl 24))
-
-proc store32Le(dst: var array[32, byte], offset: int, value: uint32) {.inline.} =
-  dst[offset] = byte(value and 0xff'u32)
-  dst[offset + 1] = byte((value shr 8) and 0xff'u32)
-  dst[offset + 2] = byte((value shr 16) and 0xff'u32)
-  dst[offset + 3] = byte((value shr 24) and 0xff'u32)
-
-proc quarterRound(a, b, c, d: var uint32) {.inline.} =
-  a = a + b
-  d = rotateLeftBits(d xor a, 16)
-  c = c + d
-  b = rotateLeftBits(b xor c, 12)
-  a = a + b
-  d = rotateLeftBits(d xor a, 8)
-  c = c + d
-  b = rotateLeftBits(b xor c, 7)
 
 proc hchacha20*(key, nonce: openArray[byte]): array[32, byte] =
   ## HChaCha20 core to derive a subkey for XChaCha20.
