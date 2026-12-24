@@ -84,13 +84,18 @@ suite "classical asymmetric boundaries":
 
   test "P-256 rejects private scalar and signature range boundaries":
     var
-      one: BigInt = bigFromUint32(1'u32)
       zero: BigInt = bigZero()
+      one, none, order: P256Scalar = default(P256Scalar)
       msg: seq[byte] = @[4'u8, 5, 6]
-      pub: P256AffinePoint = p256PublicFromScalar(one)
-      signed: EcdsaSignResult = ecdsaSignP256(one, msg)
+      pub: P256AffinePoint = default(P256AffinePoint)
+      signed: EcdsaSignResult = default(EcdsaSignResult)
       changed: EcdsaSignature
       invalidPub: P256AffinePoint
+    one[31] = 1
+    for i in 0 ..< 32:
+      order[i] = bigToBytesBe(p256N, 32)[i]
+    pub = p256PublicFromScalar(one)
+    signed = ecdsaSignP256(one, msg)
     check pub.x == p256Gx
     check pub.y == p256Gy
     check signed.ok
@@ -114,8 +119,8 @@ suite "classical asymmetric boundaries":
     invalidPub.y = zero
     check not ecdsaVerifyP256(invalidPub, msg, signed.signature)
     expect ValueError:
-      discard p256PublicFromScalar(zero)
+      discard p256PublicFromScalar(none)
     expect ValueError:
-      discard p256PublicFromScalar(p256N)
-    check not p256Ecdh(zero, pub).ok
-    check not p256Ecdh(p256N, pub).ok
+      discard p256PublicFromScalar(order)
+    check not p256Ecdh(none, pub).ok
+    check not p256Ecdh(order, pub).ok

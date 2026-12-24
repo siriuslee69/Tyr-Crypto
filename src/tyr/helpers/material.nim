@@ -335,11 +335,11 @@ const algorithmLayouts*: array[AlgorithmKind, AlgorithmLayout] = [
   buildLayout(akSaber2TyrSend, okKemSend, 32, kkPublicKey -> 1312),
   buildLayout(akSaber2TyrOpen, okKemOpen, 32, kkSecretKey -> 3040),
   buildLayout(akHqc0TyrSend, okKemSend, 32, kkPublicKey -> 2241),
-  buildLayout(akHqc0TyrOpen, okKemOpen, 32, kkSecretKey -> 2321),
+  buildLayout(akHqc0TyrOpen, okKemOpen, 32, kkSecretKey -> 32),
   buildLayout(akHqc1TyrSend, okKemSend, 32, kkPublicKey -> 4514),
-  buildLayout(akHqc1TyrOpen, okKemOpen, 32, kkSecretKey -> 4602),
+  buildLayout(akHqc1TyrOpen, okKemOpen, 32, kkSecretKey -> 32),
   buildLayout(akHqc2TyrSend, okKemSend, 32, kkPublicKey -> 7237),
-  buildLayout(akHqc2TyrOpen, okKemOpen, 32, kkSecretKey -> 7333),
+  buildLayout(akHqc2TyrOpen, okKemOpen, 32, kkSecretKey -> 32),
   buildLayout(akChaCha20Cipher, okCipher, variableLayoutSize, kkSym -> 32, kkNonce -> 12)
 ]
 

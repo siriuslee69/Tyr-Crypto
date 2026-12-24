@@ -111,7 +111,7 @@ ss = SHA3-256( ssM | ssX | ctX | pkX | 5c 2e 2f 2f 5e 5c )
 
 - **Security foundation:** QC-MDPC codes
 - **Decoder:** Constant-time black-gray decoder (BGF)
-- **GF(2) multiplication:** Karatsuba + 128-bit word helpers
+- **GF(2) multiplication:** Karatsuba down to 64-bit words; those by integer multiplication with gaps (no table, no mask) + 128-bit word helpers
 
 ### HQC
 
@@ -119,13 +119,14 @@ ss = SHA3-256( ssM | ssX | ctX | pkX | 5c 2e 2f 2f 5e 5c )
 
 | Variant | NIST Level | PK bytes | SK bytes | CT bytes | Shared Secret |
 |---------|-----------|----------|----------|----------|---------------|
-| HQC-1 | 1 | 2,241 | 2,321 | 4,433 | 32 |
-| HQC-3 | 3 | 4,514 | 4,602 | 8,978 | 32 |
-| HQC-5 | 5 | 7,237 | 7,333 | 14,421 | 32 |
+| HQC-1 | 1 | 2,241 | 32 | 4,433 | 32 |
+| HQC-3 | 3 | 4,514 | 32 | 8,978 | 32 |
+| HQC-5 | 5 | 7,237 | 32 | 14,421 | 32 |
 
 - **Security foundation:** Syndrome decoding of quasi-cyclic Hamming codes — the same family of hard problems as BIKE and Classic McEliece, and unrelated to every lattice assumption above
-- **Specification:** the 2025-08-22 revision. NIST picked HQC in March 2025 as the backup KEM it intends to standardise beside ML-KEM; the standard itself is not published yet. These parameter sets are NOT interchangeable with the older `HQC-128/192/256` names, which came from a superseded revision
-- **Error correction:** Reed-Solomon over GF(2^8) wrapped around a duplicated Reed-Muller RM(1,7) code, decoded with a fast Hadamard transform and an additive FFT root search
+- **Specification:** the 2026-10-12 version (reference implementation v5.1.1). NIST picked HQC in March 2025 as the backup KEM it intends to standardise beside ML-KEM; the standard itself is not published yet. Keys and ciphertexts are NOT interchangeable with the 2025-08-22 version (Tyr before 2026-12-24, older liboqs) nor with the still older `HQC-128/192/256`
+- **Secret key:** the 32-byte seed itself; decapsulation regrows the rest from it
+- **Error correction:** Reed-Solomon over GF(2^8) wrapped around a duplicated Reed-Muller RM(1,7) code, decoded with a fast Hadamard transform and a try-every-position search over the message bytes
 - **GF(2) multiplication:** Karatsuba down to 16 words, then a masked schoolbook product, all in one flat scratch buffer so no recursion level allocates
 - **Sampling:** Key generation uses unbiased rejection sampling; encryption uses the fixed-cost sampler of [ePrint 2021/1631](https://eprint.iacr.org/2021/1631), because that one runs on attacker-influenced data
 - **Decaps:** Fujisaki-Okamoto transform with implicit rejection — a bad ciphertext yields a different but equally normal-looking secret rather than an error
@@ -264,11 +265,11 @@ Sorted by encaps/decaps or sign/verify cycles on a desktop Skylake-class CPU (re
 ML-KEM-512      ~0.05 ms  │  PK: 800 B   CT: 768 B    Level 1
 NTRU 509      ~2.5  ms  │  PK: 699 B   CT: 699 B    Level 1
 SABER         ~0.15 ms  │  PK: 672 B   CT: 736 B    Level 1
-BIKE-L1       ~3.0  ms  │  PK: 1.5 KB  CT: 1.5 KB   Level 1
+BIKE-L1       ~16   ms  │  PK: 1.5 KB  CT: 1.5 KB   Level 1
 Frodo-640     ~8.0  ms  │  PK: 9.4 KB  CT: 9.5 KB   Level 1
-HQC-1         ~9.8  ms  │  PK: 2.2 KB  CT: 4.3 KB   Level 1
+HQC-1         ~11   ms  │  PK: 2.2 KB  CT: 4.3 KB   Level 1
 McEliece      ~40   ms  │  PK: ~0.5 MB CT: 224 B    Level 3 (keygen dominates)
-HQC-5         ~76   ms  │  PK: 7.1 KB  CT: 14 KB    Level 5
+HQC-5         ~84   ms  │  PK: 7.1 KB  CT: 14 KB    Level 5
 ```
 
 ### Signatures (current local profile)
@@ -303,8 +304,10 @@ and malformed-input rejection can still change runtime.
 | **Argon2id** | **not constant-time by design** | Later passes use data-dependent memory addressing; this is part of Argon2id's tradeoff, not a suitable primitive for a strict CT claim |
 | ML-KEM / SABER / Frodo | reviewed | FO checks use masks; no newly identified secret-dependent branch in the reviewed KEM paths |
 | NTRU | reviewed with sampler caveat | The default is fixed-work sort sampling; do not re-enable the ISO rejection sampler for secret material |
-| BIKE | reviewed with decoder caveat | GF(2) multiplication no longer branches on secret bits; the decoder still needs dedicated timing measurement on each target |
-| HQC | reviewed with keygen-sampler caveat | Decoding, the FO check and the encryption sampler are mask-driven with fixed loop bounds; the key-generation sampler rejects biased draws and scans for repeats, so its running time varies with the draws — this matches the reference implementation and is confined to key generation |
+| BIKE | reviewed and traced | No secret-dependent branch or memory address in decapsulation under gcc and clang on x86-64, except that a stored key is well formed (`nimble evaluate_secret_branches`) |
+| HQC | reviewed and traced, with key-sampler caveat | Same trace: only the NUMBER of draws the key sampler threw away shows, in key generation and in decapsulation (which regrows the key); the reference implementation shows the same |
+| ECDSA P-256 | reviewed, traced and timed | Signing, public key and ECDH take the same time for every scalar; the trace shows only that the key is in range and that a nonce candidate was dropped (once in 2^32) |
+| RSA signing | blinded | The bigint underneath is variable-time, so every private operation works on a freshly randomised base and exponent; a key file without its CRT numbers gets the randomised base only |
 | McEliece / SPHINCS+ | reviewed | Masked helpers / deterministic hash-based paths; not formally verified |
 | **Dilithium signing** | **not constant-time** | Fiat-Shamir-with-aborts rejection count remains observable; do not use where signing timing is attacker-observable |
 | **Falcon signing/keygen** | **not constant-time** | Gaussian sampling is variable-time; default FPR code avoids native floating point, but this does not make the scheme CT |

@@ -1,3 +1,4 @@
+## Reference: [HQC-20261012] HQC.KEM encapsulation; deterministic encapsulation for `hqcTyrEncapsDerand`; pitfall: the randomness is the message followed by the salt, in that order, and theta is the SECOND half of G's output.
 proc hqcTyrEncapsDerand*(v: HqcVariant, pk: openArray[byte],
     randomness: openArray[byte]): HqcTyrCipher
     {.role: {encryptor}, otterTrace.} =
@@ -54,7 +55,7 @@ proc hqcTyrEncapsDerand*(v: HqcVariant, pk: openArray[byte],
   hqcWipeBytes(theta)
   hqcWipeWords(W)
 
-## Reference: [HQC-20250822] HQC.KEM encapsulation; encapsulation entry point for `hqcTyrEncaps`; pitfall: an empty seed must reach for system entropy, never for a default value.
+## Reference: [HQC-20261012] HQC.KEM encapsulation; encapsulation entry point for `hqcTyrEncaps`; pitfall: an empty seed must reach for system entropy, never for a default value.
 proc hqcTyrEncaps*(v: HqcVariant, pk: openArray[byte],
     randomness: seq[byte] = @[]): HqcTyrCipher
     {.role: {encryptor}, otterTrace.} =
@@ -73,5 +74,5 @@ proc hqcTyrEncaps*(v: HqcVariant, pk: openArray[byte],
   result = hqcTyrEncapsDerand(v, pk, material)
   hqcWipeBytes(material)
 
-## Reference: [HQC-20250822] HQC.KEM decapsulation; implicit rejection for `hqcTyrTryDecapsInternal`; pitfall: the `ok` flag is diagnostic only, and exposing it to a peer turns decapsulation into a ciphertext-validity oracle.
+## Reference: [HQC-20261012] HQC.KEM decapsulation; implicit rejection for `hqcTyrTryDecapsInternal`; pitfall: the `ok` flag is diagnostic only, and exposing it to a peer turns decapsulation into a ciphertext-validity oracle.
 

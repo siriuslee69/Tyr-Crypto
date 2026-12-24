@@ -241,6 +241,7 @@ that binding is what the `v3` in the frame's domain string marks.
 | mlkem/frodo/bike  | kems/{mlkem,frodo,bike}/                    |
 | ntru/saber        | kems/{ntru,saber}/                          |
 | hqc               | kems/hqc/                                   |
+| classical         | signatures/ecdsa_p256/, ecdsa_p384/, certs/  |
 | dilithium/falcon  | signatures/{dilithium,falcon}/              |
 | sphincs/mceliece  | signatures/sphincs/, kems/mceliece/         |
 | cipher_runtime    | ciphers/dynamic.nim                         |

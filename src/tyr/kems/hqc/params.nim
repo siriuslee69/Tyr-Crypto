@@ -13,9 +13,9 @@
 ##
 ## Everything below is a length or a count used by that machinery.
 ##
-## Reference: [HQC-20250822] Hamming Quasi-Cyclic specification of
-## 2025-08-22, parameter tables; matched against the reference C
-## implementation shipped with liboqs (`src/kem/hqc/pqc-hqc_hqc-*_ref`).
+## Reference: [HQC-20261012] Hamming Quasi-Cyclic specification of
+## 2026-10-12, parameter tables; matched against the reference C
+## implementation, version 5.1.1 (`src/ref/hqc-*/parameters.h`).
 
 type
   ## The three published HQC parameter sets. The digit is the NIST
@@ -46,7 +46,6 @@ type
     messageBytes*: int        ## PARAM_K == PARAM_SECURITY_BYTES
     delta*: int               ## Reed-Solomon error-correcting capacity
     genPolyLen*: int          ## PARAM_G, coefficients in the RS generator
-    fftExp*: int              ## PARAM_FFT, the additive FFT works on 2^fftExp points
     barrettMu*: uint64        ## floor(2^32 / n), for reduction without division
     rejectThreshold*: uint32  ## 24-bit samples at or above this are thrown away
     vecNWords*: int           ## 64-bit words needed to hold n bits
@@ -70,18 +69,17 @@ const
     ## Every parameter set agrees on a 32-byte shared secret.
   hqcGfM* = 8
     ## The Reed-Solomon code lives in GF(2^8): one field element is one byte.
-  hqcGfPoly* = 0x11D
-    ## x^8 + x^4 + x^3 + x^2 + 1, the polynomial that defines GF(2^8).
+  hqcGfPoly* = 0x11B
+    ## x^8 + x^4 + x^3 + x + 1, the polynomial that defines GF(2^8).
   hqcGfMulOrder* = 255
     ## 2^8 - 1. Every non-zero field element is alpha^k for some k below this.
 
   ## Ceilings used to size stack buffers so no code path has to allocate.
   hqcMaxN1* = 90              ## largest n1 (HQC-5)
   hqcMaxDelta* = 29           ## largest delta (HQC-5)
-  hqcMaxOmegaR* = 149         ## largest omegaR (HQC-5)
+  hqcMaxOmegaR* = 150         ## largest omegaR (HQC-5)
   hqcMaxGenPolyLen* = 59      ## largest genPolyLen (HQC-5)
   hqcMaxMessageBytes* = 32    ## largest messageBytes (HQC-5)
-  hqcMaxFftExp* = 5           ## largest fftExp (HQC-3 and HQC-5)
 
 ## ╭⟢ Reed-Solomon generator polynomials
 ##
@@ -93,27 +91,27 @@ const
 
 const
   hqc1GenPoly*: array[31, uint16] = [
-    89'u16, 69, 153, 116, 176, 117, 111, 75, 73, 233,
-    242, 233, 65, 210, 21, 139, 103, 173, 67, 118,
-    105, 210, 174, 110, 74, 69, 228, 82, 255, 181, 1]
+    74'u16, 81, 224, 114, 221, 115, 110, 88, 91, 151,
+    139, 151, 84, 184, 21, 242, 97, 199, 87, 113,
+    104, 184, 197, 111, 89, 81, 156, 71, 128, 217, 1]
 
   hqc3GenPoly*: array[33, uint16] = [
-    45'u16, 216, 239, 24, 253, 104, 27, 40, 107, 50,
-    163, 210, 227, 134, 224, 158, 119, 13, 158, 1,
-    238, 164, 82, 43, 15, 232, 246, 142, 50, 189,
-    29, 232, 1]
+    56'u16, 180, 145, 30, 131, 105, 28, 60, 107, 33,
+    206, 184, 155, 249, 153, 231, 112, 11, 231, 1,
+    144, 201, 71, 62, 8, 150, 142, 246, 33, 214,
+    26, 150, 1]
 
   hqc5GenPoly*: array[59, uint16] = [
-    49'u16, 167, 49, 39, 200, 121, 124, 91, 240, 63,
-    148, 71, 150, 123, 87, 101, 32, 215, 159, 71,
-    201, 115, 97, 210, 186, 183, 141, 217, 123, 12,
-    31, 243, 180, 219, 152, 239, 99, 141, 4, 246,
-    191, 144, 8, 232, 47, 27, 141, 178, 130, 64,
-    124, 47, 39, 188, 216, 48, 199, 187, 1]
+    35'u16, 203, 35, 52, 165, 121, 125, 73, 136, 42,
+    235, 82, 232, 122, 67, 98, 51, 188, 230, 82,
+    164, 117, 103, 184, 209, 218, 244, 181, 122, 10,
+    25, 138, 216, 182, 225, 145, 100, 244, 5, 142,
+    213, 238, 15, 150, 59, 28, 244, 222, 252, 85,
+    125, 59, 52, 215, 180, 34, 173, 208, 1]
 
-## Reference: [HQC-20250822] parameter tables; derived sizes for `buildHqcParams`; pitfall: every length below is load-bearing, so change one only together with the specification it came from.
+## Reference: [HQC-20261012] parameter tables; derived sizes for `buildHqcParams`; pitfall: every length below is load-bearing, so change one only together with the specification it came from.
 proc buildHqcParams(name: string, n, n1, n2, n1n2, omega, omegaE, omegaR,
-    messageBytes, delta, genPolyLen, fftExp: int, barrettMu: uint64,
+    messageBytes, delta, genPolyLen: int, barrettMu: uint64,
     rejectThreshold: uint32): HqcParams {.raises: [].} =
   ## name..rejectThreshold: the numbers the specification prints; the rest
   ## of the record is worked out from them so no size can drift apart.
@@ -128,7 +126,6 @@ proc buildHqcParams(name: string, n, n1, n2, n1n2, omega, omegaE, omegaR,
   result.messageBytes = messageBytes
   result.delta = delta
   result.genPolyLen = genPolyLen
-  result.fftExp = fftExp
   result.barrettMu = barrettMu
   result.rejectThreshold = rejectThreshold
   result.vecNWords = (n + 63) div 64
@@ -139,9 +136,8 @@ proc buildHqcParams(name: string, n, n1, n2, n1n2, omega, omegaE, omegaR,
   result.sharedSecretBytes = hqcSharedSecretBytes
   ## public key  = seed_ek (32) || s (n bits)
   result.publicKeyBytes = hqcSeedBytes + result.vecNBytes
-  ## secret key  = public key || seed_dk (32) || sigma || seed_kem (32)
-  result.secretKeyBytes = result.publicKeyBytes + hqcSeedBytes +
-    messageBytes + hqcSeedBytes
+  ## secret key  = seed_kem (32); everything else grows from it again
+  result.secretKeyBytes = hqcSeedBytes
   ## ciphertext  = u (n bits) || v (n1n2 bits) || salt (16)
   result.ciphertextBytes = result.vecNBytes + result.vecN1n2Bytes + hqcSaltBytes
   ## key generation draws one 32-byte seed; everything else grows from it.
@@ -150,21 +146,21 @@ proc buildHqcParams(name: string, n, n1, n2, n1n2, omega, omegaE, omegaR,
   result.encapsRandomBytes = messageBytes + hqcSaltBytes
 
 const hqcParamsTable*: array[HqcVariant, HqcParams] = [
-  hqc1: buildHqcParams("hqc-1", 17669, 46, 384, 17664, 66, 75, 75,
-    16, 15, 31, 4, 243079'u64, 16767881'u32),
-  hqc3: buildHqcParams("hqc-3", 35851, 56, 640, 35840, 100, 114, 114,
-    24, 16, 33, 5, 119800'u64, 16742417'u32),
-  hqc5: buildHqcParams("hqc-5", 57637, 90, 640, 57600, 131, 149, 149,
-    32, 29, 59, 5, 74517'u64, 16772367'u32)
+  hqc1: buildHqcParams("hqc-1", 17669, 46, 384, 17664, 67, 76, 76,
+    16, 15, 31, 243079'u64, 16767881'u32),
+  hqc3: buildHqcParams("hqc-3", 35851, 56, 640, 35840, 101, 114, 114,
+    24, 16, 33, 119800'u64, 16742417'u32),
+  hqc5: buildHqcParams("hqc-5", 57637, 90, 640, 57600, 132, 150, 150,
+    32, 29, 59, 74517'u64, 16772367'u32)
 ]
 
-## Reference: [HQC-20250822] parameter tables; parameter-set lookup for `params`; pitfall: preserve the published lengths exactly.
+## Reference: [HQC-20261012] parameter tables; parameter-set lookup for `params`; pitfall: preserve the published lengths exactly.
 proc params*(v: HqcVariant): HqcParams {.inline, raises: [].} =
   ## v: which parameter set.
   ## Return the fixed number bundle for one HQC parameter set.
   result = hqcParamsTable[v]
 
-## Reference: [HQC-20250822] Reed-Solomon generator polynomial tables; generator lookup for `genPoly`; pitfall: coefficients are ordered lowest degree first.
+## Reference: [HQC-20261012] Reed-Solomon generator polynomial tables; generator lookup for `genPoly`; pitfall: coefficients are ordered lowest degree first.
 proc genPoly*(v: HqcVariant): seq[uint16] {.raises: [].} =
   ## v: which parameter set.
   ## Return the Reed-Solomon generator polynomial, lowest degree first.
@@ -173,13 +169,13 @@ proc genPoly*(v: HqcVariant): seq[uint16] {.raises: [].} =
   of hqc3: result = @hqc3GenPoly
   of hqc5: result = @hqc5GenPoly
 
-## Reference: [HQC-20250822] parameter tables; stable text naming for `variantName`; pitfall: these names are stored in configs, so they must not drift.
+## Reference: [HQC-20261012] parameter tables; stable text naming for `variantName`; pitfall: these names are stored in configs, so they must not drift.
 proc variantName*(v: HqcVariant): string {.raises: [].} =
   ## v: which parameter set.
   ## Short stable text name, safe to store in a config or a log line.
   result = hqcParamsTable[v].name
 
-## Reference: [HQC-20250822] parameter tables; stable text naming for `parseHqcVariant`; pitfall: an unknown name must never silently select a different parameter set.
+## Reference: [HQC-20261012] parameter tables; stable text naming for `parseHqcVariant`; pitfall: an unknown name must never silently select a different parameter set.
 proc parseHqcVariant*(s: string): HqcVariant {.raises: [ValueError].} =
   ## s: a name produced by `variantName`.
   ## Turn stored text back into a parameter set. Raises on anything unknown.

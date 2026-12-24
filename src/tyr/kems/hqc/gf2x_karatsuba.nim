@@ -1,3 +1,4 @@
+## Reference: [HQC-20261012] polynomial multiplication; recursive split for `karatsubaMul`; pitfall: the child scratch starts past `ta` and `tb`, so a shorter offset silently corrupts the middle product.
 proc karatsubaMul(W: var seq[uint64], rOff, aOff, bOff, n, tOff: int)
     {.role: {math}, raises: [].} =
   ## W/rOff/aOff/bOff/n/tOff: the work area, the 2n-word product slot, the
@@ -65,4 +66,4 @@ proc karatsubaMul(W: var seq[uint64], rOff, aOff, bOff, n, tOff: int)
     W[rOff + m + i] = W[rOff + m + i] xor mid
     i = i + 1
 
-## Reference: [HQC-20250822] reduction modulo x^n - 1; folding step for `reduceModXnMinus1`; pitfall: n is never a multiple of 64 for any HQC parameter set, so the shift amounts stay in range.
+## Reference: [HQC-20261012] reduction modulo x^n - 1; folding step for `reduceModXnMinus1`; pitfall: n is never a multiple of 64 for any HQC parameter set, so the shift amounts stay in range.

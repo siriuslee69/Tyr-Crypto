@@ -229,9 +229,9 @@ type
   ##   saber0Tyr     lightSaber          672    1568
   ##   saber1Tyr     saber               992    2304
   ##   saber2Tyr     fireSaber          1312    3040
-  ##   hqc0Tyr       hqc1 (HQC-1)       2241    2321
-  ##   hqc1Tyr       hqc3 (HQC-3)       4514    4602
-  ##   hqc2Tyr       hqc5 (HQC-5)       7237    7333
+  ##   hqc0Tyr       hqc1 (HQC-1)       2241      32
+  ##   hqc1Tyr       hqc3 (HQC-3)       4514      32
+  ##   hqc2Tyr       hqc5 (HQC-5)       7237      32
   ##
   ## Every shared secret is 32 bytes.
   ntru0TyrSendM* = object
@@ -265,15 +265,15 @@ type
   hqc0TyrSendM* = object
     receiverPublicKey*: array[2241, byte]
   hqc0TyrOpenM* = object
-    receiverSecretKey*: array[2321, byte]
+    receiverSecretKey*: array[32, byte]
   hqc1TyrSendM* = object
     receiverPublicKey*: array[4514, byte]
   hqc1TyrOpenM* = object
-    receiverSecretKey*: array[4602, byte]
+    receiverSecretKey*: array[32, byte]
   hqc2TyrSendM* = object
     receiverPublicKey*: array[7237, byte]
   hqc2TyrOpenM* = object
-    receiverSecretKey*: array[7333, byte]
+    receiverSecretKey*: array[32, byte]
 
 ## ╭⟢ Which layout entry each material type names
 

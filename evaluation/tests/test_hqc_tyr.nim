@@ -11,7 +11,7 @@
 ##   polynomial       two long bit strings multiplied
 ##   key exchange     the whole thing, including rejection behaviour
 ##
-## Reference: [HQC-20250822] HQC specification of 2025-08-22.
+## Reference: [HQC-20261012] HQC specification of 2026-10-12.
 
 {.define: tyrCryptoTestHooks.}
 
@@ -32,7 +32,7 @@ import ../../src/tyr/kems
 const
   hqcAllVariants = [custom_hqc.hqc1, custom_hqc.hqc3, custom_hqc.hqc5]
 
-## Reference: [HQC-20250822] test support; deterministic filler for `fillHqcPattern`; pitfall: the pattern only has to be fixed, not random.
+## Reference: [HQC-20261012] test support; deterministic filler for `fillHqcPattern`; pitfall: the pattern only has to be fixed, not random.
 proc fillHqcPattern(A: var seq[byte], base: int) {.role: {helper}.} =
   ## A/base: the buffer to fill and where the pattern starts.
   var
@@ -41,7 +41,7 @@ proc fillHqcPattern(A: var seq[byte], base: int) {.role: {helper}.} =
     A[i] = byte((base + i * 7) mod 256)
     i = i + 1
 
-## Reference: [HQC-20250822] test support; weight measurement for `hqcBitWeight`; pitfall: counts every word, so the caller must pass a vector with clean padding.
+## Reference: [HQC-20261012] test support; weight measurement for `hqcBitWeight`; pitfall: counts every word, so the caller must pass a vector with clean padding.
 proc hqcBitWeight(V: hqc_types.HqcVec): int {.role: {math}.} =
   ## V: the bit string to weigh.
   var
@@ -50,7 +50,7 @@ proc hqcBitWeight(V: hqc_types.HqcVec): int {.role: {math}.} =
     result = result + countSetBits(V[i])
     i = i + 1
 
-## Reference: [HQC-20250822] test support; independent product for `hqcNaiveMul`; pitfall: this is the slow definition of the product, kept deliberately unlike the fast one.
+## Reference: [HQC-20261012] test support; independent product for `hqcNaiveMul`; pitfall: this is the slow definition of the product, kept deliberately unlike the fast one.
 proc hqcNaiveMul(A, B: hqc_types.HqcVec, p: HqcParams): hqc_types.HqcVec
     {.role: {math}.} =
   ## A/B/p: the two bit strings and the parameter set.
@@ -102,6 +102,54 @@ suite "hqc tyr":
       a = a + 1
     check mismatches == 0
 
+  # {.testKind: tkUnit, covers: "gfExp|genPoly".}
+  test "3 generates the whole field, and each generator polynomial is the product of its roots":
+    var
+      seen: set[uint8] = {}
+      g: seq[uint16] = @[]
+      next: seq[uint16] = @[]
+      root: uint16 = 0
+    for k in 0 ..< 255:
+      seen.incl(uint8(hqc_gf.gfExp[k]))
+    check seen.card == 255 and 0'u8 notin seen
+    ## g(x) = (x - alpha^1)(x - alpha^2) ... (x - alpha^(2 delta))
+    for v in hqcAllVariants:
+      g = @[1'u16]
+      for i in 1 .. 2 * params(v).delta:
+        root = hqc_gf.gfExp[i]
+        next = newSeq[uint16](g.len + 1)
+        for j in 0 ..< g.len:
+          next[j + 1] = next[j + 1] xor g[j]
+          next[j] = next[j] xor hqc_gf.gfMul(root, g[j])
+        g = next
+      check g == genPoly(v)
+
+  # {.testKind: tkProperty, covers: "reedSolomonDecode".}
+  test "Reed-Solomon repairs any delta damaged bytes, wherever they are":
+    var
+      r = initRand(5011)
+    for v in hqcAllVariants:
+      var
+        p = params(v)
+        G = genPoly(v)
+        msg = newSeq[byte](p.messageBytes)
+        back = newSeq[byte](p.messageBytes)
+        cdw = newSeq[byte](p.n1)
+        places: seq[int] = @[]
+      for round in 0 ..< 200:
+        for b in msg.mitems:
+          b = byte(r.rand(255))
+        hqc_rs.reedSolomonEncode(cdw, msg, p, G)
+        places = @[]
+        for i in 0 ..< p.n1:
+          places.add(i)
+        r.shuffle(places)
+        ## 0, 1, 2 ... delta damaged bytes in turn
+        for i in 0 ..< round mod (p.delta + 1):
+          cdw[places[i]] = cdw[places[i]] xor byte(1 + r.rand(254))
+        hqc_rs.reedSolomonDecode(back, cdw, p)
+        check back == msg
+
   # {.testKind: tkUnit.}
   test "Reed-Solomon repairs exactly delta damaged bytes":
     for v in hqcAllVariants:
@@ -131,7 +179,7 @@ suite "hqc tyr":
   # {.testKind: tkEdgeCase.}
   test "Reed-Muller survives a third of its bits being flipped":
     var
-      r = initRand(20250822)
+      r = initRand(20261012)
     for v in hqcAllVariants:
       var
         p = params(v)
@@ -221,13 +269,13 @@ suite "hqc tyr":
   # {.testKind: tkRegression.}
   test "published byte lengths are what the specification prints":
     check params(custom_hqc.hqc1).publicKeyBytes == 2241
-    check params(custom_hqc.hqc1).secretKeyBytes == 2321
+    check params(custom_hqc.hqc1).secretKeyBytes == 32
     check params(custom_hqc.hqc1).ciphertextBytes == 4433
     check params(custom_hqc.hqc3).publicKeyBytes == 4514
-    check params(custom_hqc.hqc3).secretKeyBytes == 4602
+    check params(custom_hqc.hqc3).secretKeyBytes == 32
     check params(custom_hqc.hqc3).ciphertextBytes == 8978
     check params(custom_hqc.hqc5).publicKeyBytes == 7237
-    check params(custom_hqc.hqc5).secretKeyBytes == 7333
+    check params(custom_hqc.hqc5).secretKeyBytes == 32
     check params(custom_hqc.hqc5).ciphertextBytes == 14421
 
   # {.testKind: tkRegression.}
@@ -251,17 +299,19 @@ suite "hqc tyr":
     check envA.ciphertext == envB.ciphertext
     check envA.sharedSecret == envB.sharedSecret
 
-  # {.testKind: tkEdgeCase.}
-  test "the public key carries its own seed, so it regrows h":
+  # {.testKind: tkUnit, covers: "expandSecretKey".}
+  test "the secret key is the 32-byte seed itself, and one seed differs per parameter set":
     var
-      p = params(custom_hqc.hqc1)
-      keypairRandom: seq[byte] = @[]
-    keypairRandom = newSeq[byte](p.keypairRandomBytes)
-    fillHqcPattern(keypairRandom, 23)
-    var kp = custom_hqc.hqcTyrKeypairDerand(custom_hqc.hqc1, keypairRandom)
-    ## The secret key begins with a verbatim copy of the public key, which
-    ## is what lets decapsulation re-encrypt without being handed one.
-    check kp.secretKey[0 ..< p.publicKeyBytes] == kp.publicKey
+      seed: seq[byte] = newSeq[byte](32)
+      seen: seq[seq[byte]] = @[]
+      kp = default(custom_hqc.HqcTyrKeypair)
+    fillHqcPattern(seed, 23)
+    for v in hqcAllVariants:
+      kp = custom_hqc.hqcTyrKeypairDerand(v, seed)
+      check kp.secretKey == seed
+      ## the first 32 public bytes are seed_ek; the tag byte k separates the sets
+      check kp.publicKey[0 ..< 32] notin seen
+      seen.add(kp.publicKey[0 ..< 32])
 
   # {.testKind: tkEdgeCase.}
   test "a tampered HQC ciphertext is rejected without saying so":

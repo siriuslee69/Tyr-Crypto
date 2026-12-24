@@ -86,18 +86,19 @@ proc secureCmp32*(a, b: uint32): uint32 =
   var
     x: uint32 = 0
   x = a xor b
-  result = uint32(1) xor uint32((x or (0'u32 - x)) shr 31)
+  ## the barrier (helpers/secure_memory) keeps callers' selects free of an `if`
+  result = ctBarrier(uint32(1) xor uint32((x or (0'u32 - x)) shr 31))
 
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `secureL32Mask`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc secureL32Mask*(a, b: uint32): uint32 =
-  result = not uint32((uint64(a) - uint64(b)) shr 32)
+  result = ctBarrier(not uint32((uint64(a) - uint64(b)) shr 32))
 
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `secureCmpeq64Mask`; pitfall: fail closed and preserve canonical, constant-time comparison where secrets are involved.
 proc secureCmpeq64Mask*(a, b: uint64): uint64 =
   var
     x: uint64 = 0
   x = a xor b
-  result = 0'u64 - (uint64(1) xor ((x or (0'u64 - x)) shr 63))
+  result = ctBarrier(0'u64 - (uint64(1) xor ((x or (0'u64 - x)) shr 63)))
 
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `secureCmpBytes`; pitfall: fail closed and preserve canonical, constant-time comparison where secrets are involved.
 proc secureCmpBytes*(A, B: openArray[byte]): uint32 =
@@ -110,7 +111,7 @@ proc secureCmpBytes*(A, B: openArray[byte]): uint32 =
   while i < A.len:
     acc = acc or (A[i] xor B[i])
     i = i + 1
-  result = uint32(acc == 0)
+  result = secureCmp32(uint32(acc), 0'u32)
 
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `maskRawLastByte`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc maskRawLastByte*(R: var BikeRawPoly) =
@@ -167,10 +168,6 @@ proc padPolyToRaw*(P: BikePadPoly): BikeRawPoly =
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `getBitRaw`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc getBitRaw*(R: BikeRawPoly, pos: int): uint8 =
   result = uint8((R[pos shr 3] shr (pos and 7)) and 1'u8)
-
-## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `setBitRaw`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
-proc setBitRaw*(R: var BikeRawPoly, pos: int) =
-  R[pos shr 3] = R[pos shr 3] or byte(1'u8 shl (pos and 7))
 
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `rBitsVectorWeight`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc rBitsVectorWeight*(R: BikeRawPoly): uint64 =
@@ -248,24 +245,47 @@ proc serializeSecretKey*(S: BikeSecretKeyState): seq[byte] =
   o = o + bikeRBytes
   copyMem(addr result[o], unsafeAddr S.sigma[0], bikeMessageBytes)
 
-## Reference: [BIKE-5.2] section 2.2, fixed-weight secret polynomial encoding; reject out-of-range, duplicate, or bin-inconsistent secret indices.
-proc validateSecretIndexList(W: BikeIndexList, R: BikeRawPoly) =
+## Reference: [BIKE-5.2] section 2.2, fixed-weight secret polynomial encoding; branch-free consistency check for `secretIndexListIsValid`; pitfall: the positions ARE the secret, so none of them may become a memory address.
+proc secretIndexListIsValid(W: BikeIndexList, R: BikeRawPoly): uint32 =
+  ## W/R: the positions of the ones, and the same secret as a bit string.
+  ## 1 when they describe each other, else 0.
+  ##
+  ## Checked are: every position lies below r, no position appears twice, and
+  ## the bit string has exactly these bits. Every position is held against
+  ## every word, so the memory touched is the same for every key:
+  ##
+  ##   word i  =  OR over all positions w:  (w div 64 == i) ? bit (w mod 64) : 0
+  ##
+  ## Two equal positions would leave fewer than d bits set, so counting the
+  ## bits at the end finds them.
   var
-    expected: BikeRawPoly = default(BikeRawPoly)
+    word: uint64 = 0
+    given: uint64 = 0
+    diff: uint64 = 0
+    weight: uint32 = 0
+    inRange: uint32 = high(uint32)
     i: int = 0
-    pos: int = 0
-  defer:
-    secureClearPod(expected)
-  while i < bikeD:
-    if W[i] >= uint32(bikeRBits):
-      raise newException(ValueError, "BIKE secret index is out of range")
-    pos = int(W[i])
-    if getBitRaw(expected, pos) != 0'u8:
-      raise newException(ValueError, "BIKE secret index list contains duplicates")
-    setBitRaw(expected, pos)
+    j: int = 0
+  while j < bikeD:
+    inRange = inRange and not secureL32Mask(W[j], uint32(bikeRBits))
+    j = j + 1
+  while i < bikeRQWords:
+    word = 0
+    j = 0
+    while j < bikeD:
+      word = word or ((1'u64 shl (W[j] and 63'u32)) and
+        secureCmpeq64Mask(uint64(W[j] shr 6), uint64(i)))
+      j = j + 1
+    given = 0
+    j = 0
+    while j < 8 and i * 8 + j < bikeRBytes:
+      given = given or (uint64(R[i * 8 + j]) shl (8 * j))
+      j = j + 1
+    diff = diff or (word xor given)
+    weight = weight + uint32(countSetBits(word))
     i = i + 1
-  if secureCmpBytes(expected, R) != 1'u32:
-    raise newException(ValueError, "BIKE secret indices do not match polynomial")
+  result = inRange and secureCmp32(weight, uint32(bikeD)) and
+    uint32(secureCmpeq64Mask(diff, 0'u64) and 1'u64)
 
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `parseSecretKey`; pitfall: reject malformed or non-canonical input before indexed access.
 proc parseSecretKey*(A: openArray[byte]): BikeSecretKeyState =
@@ -294,8 +314,9 @@ proc parseSecretKey*(A: openArray[byte]): BikeSecretKeyState =
   copyMem(addr result.pk[0], unsafeAddr A[o], bikeRBytes)
   o = o + bikeRBytes
   copyMem(addr result.sigma[0], unsafeAddr A[o], bikeMessageBytes)
-  validateSecretIndexList(result.wlist[0], result.bin[0])
-  validateSecretIndexList(result.wlist[1], result.bin[1])
+  if (secretIndexListIsValid(result.wlist[0], result.bin[0]) and
+      secretIndexListIsValid(result.wlist[1], result.bin[1])) != 1'u32:
+    raise newException(ValueError, "BIKE secret indices do not match polynomial")
 
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; canonical byte and polynomial encoding rules for `toSeed`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc toSeed*(A: openArray[byte], o: int = 0): BikeSeed =

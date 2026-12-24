@@ -226,6 +226,35 @@ task test_hqc, "Run HQC roundtrip and single known-answer tests":
 task test_hqc_kat_full, "Run all 100 published HQC known-answer records per parameter set":
   exec withRepoCaches("nim c -d:release -d:tyrHqcFullKat --nimcache:" & repoNimcacheDir("nimcache_test_hqc_kat_full").replace('\\', '/') & " -r evaluation/tests/test_hqc_kat.nim")
 
+task evaluate_secret_branches, "List every branch and address a secret key reaches (nix fetches valgrind)":
+  ## gcc and clang each build the probe, then the parts run side by side.
+  var
+    paths: string = gorge("nix build --no-link --print-out-paths nixpkgs#valgrind nixpkgs#valgrind.dev")
+    tool: string = ""
+    headers: string = ""
+    flags: string = ""
+    program: string = ""
+    script: string = ""
+  for p in paths.splitLines():
+    if fileExists(p & "/bin/valgrind"):
+      tool = p & "/bin/valgrind"
+    if dirExists(p & "/include/valgrind"):
+      headers = p & "/include"
+  if tool.len == 0 or headers.len == 0:
+    raise newException(OSError, "valgrind could not be fetched with nix")
+  for cc in ["gcc", "clang"]:
+    program = "build/secret_branches_" & cc
+    flags = (if cc == "clang": " --cc:clang --clang.exe:clang --clang.linkerexe:clang" else: "")
+    exec withRepoCaches("nim c -d:danger -d:useMalloc --debugger:native --passC:-I" & headers &
+      flags & " --nimcache:" & repoNimcacheDir("nimcache_secret_branches_" & cc).replace('\\', '/') &
+      " -o:" & program & " evaluation/benchmarks/evaluate_secret_branches.nim")
+    script = "for w in control p256 hqccode hqc1 hqc3 hqc5 bike; do " & tool &
+      " --error-limit=no --num-callers=3 " & program & " $w > " & program & "_$w.log 2>&1 & done; wait; " &
+      "for w in control p256 hqccode hqc1 hqc3 hqc5 bike; do echo; echo \"== " & cc & ": $w\"; " &
+      "grep -A3 -E \"^@@|Conditional jump|Use of uninit|Assert\" " & program & "_$w.log | " &
+      "grep -E \"^@@|Conditional|Use of|at 0x|Assert\" | sed \"s/==[0-9]*==//\"; done"
+    exec "bash -c '" & script & "'"
+
 task test_neon_checks, "Compile-check the ARM64/NEON SIMD coverage matrix":
   exec withRepoCaches("nim check --cpu:arm64 -d:neon --nimcache:" & repoNimcacheDir("nimcache_test_neon_xchacha20").replace('\\', '/') & " evaluation/tests/test_xchacha20_simd.nim")
   exec withRepoCaches("nim check --cpu:arm64 -d:neon --nimcache:" & repoNimcacheDir("nimcache_test_neon_blake3").replace('\\', '/') & " evaluation/tests/test_blake3_simd.nim")

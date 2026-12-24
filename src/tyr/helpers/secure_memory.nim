@@ -65,18 +65,35 @@ proc secureClearItems*[T](A: var openArray[T]) {.inline, raises: [].} =
 
 ## ╭⟢ ctBarrier <- hide a secret mask from the optimiser
 ##
-##   mask = 0x00 or 0xFF  ->  [volatile write, volatile read]  ->  same mask
+##   mask = 0 or all ones  ->  [the compiler loses sight of it]  ->  same mask
 ##
 ## A select like `(not m and a) or (m and b)` is only constant-time while the
-## compiler does not know `m` is 0 or 0xFF. If it can prove that, it may turn
-## the select back into an `if`, which leaks the secret through timing.
-## Passing the mask through one volatile slot hides its origin. Cost: two
-## memory operations per call, not per byte.
-## Same fix as liboqs 0.16 `OQS_MEM_BLACK_BOX` on FrodoKEM `ct_select`.
+## compiler does not know `m` is 0 or all ones. If it can prove that, it may turn
+## the select back into an `if`, which leaks the secret through timing. That
+## happened to the official HQC code (ePrint 2026/693: keys in under 10 seconds).
+##
+##   compiler       how the mask is hidden                              cost
+##   ─────────────  ──────────────────────────────────────────────────  ───────────
+##   GCC, clang     an empty assembler line that claims to change it    none
+##   any other      written to and read from a volatile slot            2 accesses
+##
+## Same fix as liboqs `OQS_MEM_BLACK_BOX` and HQC v5.1.1 `CT_OPAQUE`.
+## While compiling (`const`, `static:`) there is nobody to time: it returns `m`.
 
-proc ctBarrier*(m: uint8): uint8 {.inline, raises: [].} =
+const
+  hasAsmBarrier = (defined(gcc) or defined(clang) or defined(llvm_gcc)) and
+    not defined(js)
+
+proc ctBarrier*[T: uint8 | uint16 | uint32 | uint64](m: T): T {.inline, raises: [].} =
   ## m: secret-dependent mask; returned unchanged, but opaque to the optimiser.
-  var
-    t: uint8 = 0
-  volatileStore(addr t, m)
-  result = volatileLoad(addr t)
+  when nimvm:
+    result = m
+  else:
+    when hasAsmBarrier:
+      result = m
+      {.emit: ["__asm__ (\"\" : \"+r\"(", result, "));"].}
+    else:
+      var
+        t: T = 0
+      volatileStore(addr t, m)
+      result = volatileLoad(addr t)

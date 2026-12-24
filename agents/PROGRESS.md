@@ -1,4 +1,38 @@
-Commit Message: Note three crypto findings from the 2026-12 literature check, with a P-256 timing probe
+Commit Message: Constant-time P-256, blinded RSA, HQC 2026-10-12, branch-free BIKE and HQC, a tracer for secret branches
+
+## 2026-12-24 Three crypto findings closed
+
+What each part is now, and what was measured on the desktop (32 threads, GCC 16, -d:release):
+
+```text
+  part                     before                              now
+  -----------------------  ----------------------------------  ----------------------------------------
+  P-256 sign, key, ECDH    1.51 ms at 256 bits, 0.81 at 128    0.32 ms for every scalar
+  RSA-2048 signature       5.50 ms, no blinding                6.22 ms, base and exponent blinded
+  HQC                      2025-08-22, secret key 2,321 bytes  2026-10-12 (v5.1.1), secret key 32 bytes
+  HQC-1/3/5 decaps         4.9 / 14.6 / 35.9 ms                6.5 / 19.6 / 48.1 ms (regrows the key)
+  BIKE keypair / decaps    20.1 / 15.5 ms                      8.2 / 7.5 ms
+```
+
+- `helpers/secure_memory.nim`: `ctBarrier` takes 8, 16, 32 and 64-bit masks; on GCC and clang it is an empty asm
+  statement, so it costs no memory access.
+- `ecdsa_p256/{mod256,curve}.nim`: fixed-width numbers, one complete addition formula. `P256Scalar` (32 bytes)
+  replaces the bigint for private scalars in signing, ECDH, `ec_private_key` and `csr`: an API break on purpose.
+- `certs/rsa/rsa.nim`: blinding. Not part of the three findings; the same kind of leak, on Bifrost's server path.
+- `kems/hqc`: ported in place. The FFT is gone; the decoder searches the message positions only.
+- `kems/bike`: the 64-bit multiply has no table and no mask any more (integer multiplication with gaps), and the
+  check of a stored key no longer uses the secret positions as memory addresses. That second leak was not in the
+  findings; the tracer below showed it.
+- `nimble evaluate_secret_branches` (new): marks the secret bytes, runs the real routines under valgrind, lists every
+  `if` and address they reach. gcc and clang: only the expected lines, which its header explains.
+
+Checked as run: all 300 HQC records of v5.1.1 (`test_hqc_kat_full`); all 2,400 Reed-Solomon samples of the reference
+(`rs.tv`, a one-off program); BIKE KAT; 200,000 BIKE word products against the plain definition; P-256 against RFC
+6979, OpenSSL and Wycheproof; RSA against OpenSSL. Reference check: 165 old errors -> 77, none in files changed here.
+`nimble test`: all 35 groups pass (gimli needed Var-Invariants on the path, added to config.nims).
+
+Tried and dropped: MemorySanitizer as the tracer. It does not follow carries, so it called the HQC decoder clean
+without having looked. A barrier on every BIKE mask made BIKE 64 % slower, which is why the masks went instead.
 
 ## 2026-12-24 checked against 2026 papers and advisories
 

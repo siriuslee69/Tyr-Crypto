@@ -11,13 +11,16 @@
 ##   ----  --------------  ----------------------------------------
 ##    0    G               shared secret and encryption randomness
 ##    1    H               fingerprint of the public key
-##    1    XOF             the stretched random stream
+##    k    XOF, KEM level  the stream one key grows from (k = 16, 24 or 32)
+##   none  XOF, all other  the streams that sample vectors
 ##    2    I               splits one seed into two
 ##    3    J               the rejection key
 ##
-## The tag is appended AFTER the input, never before, and the tag values
-## for H and XOF are allowed to coincide because one is SHA3-256 and the
-## other is SHAKE-256 - different functions entirely.
+## The tag is appended AFTER the input, never before. The streams need no tag
+## against G, H, I and J, because those are SHA3 and a stream is SHAKE-256:
+## different functions entirely. The KEM-level stream is the exception: it
+## starts from the secret key itself, and its tag k keeps the three parameter
+## sets apart, so one seed used with two of them gives unrelated keys.
 ##
 ## The stream
 ## ----------
@@ -30,7 +33,7 @@
 ##                          ^
 ##                          `pos` walks along and refills when it runs out
 ##
-## Reference: [HQC-20250822] symmetric primitives and domain separation;
+## Reference: [HQC-20261012] symmetric primitives and domain separation;
 ## ported from the reference implementation's `symmetric.c`.
 
 import runePragmas
@@ -39,7 +42,6 @@ import ../../helpers/secure_memory
 import ./params
 
 const
-  hqcXofDomain* = 1'u8    ## trailing tag for the stretched random stream
   hqcGDomain* = 0'u8      ## trailing tag for G
   hqcHDomain* = 1'u8      ## trailing tag for H
   hqcIDomain* = 2'u8      ## trailing tag for I
@@ -52,25 +54,39 @@ type
     buf: array[shake256RateBytes, byte]
     pos: int
 
-## Reference: [HQC-20250822] stretched random stream; stream start for `xofInit`; pitfall: the tag byte belongs after the seed, and the seed is always exactly 32 bytes.
-proc xofInit*(X: var HqcXof, seed: openArray[byte])
+## Reference: [HQC-20261012] stretched random stream; stream start for `xofStart`; pitfall: exactly the given bytes are absorbed, nothing is appended here.
+proc xofStart(X: var HqcXof, input: openArray[byte])
     {.role: {helper}, raises: [ValueError].} =
-  ## X/seed: the stream to start, and the 32-byte seed to start it from.
-  var
-    input = default(array[hqcSeedBytes + 1, byte])
-    i: int = 0
-  if seed.len != hqcSeedBytes:
-    raise newException(ValueError, "HQC XOF seed must be 32 bytes")
-  while i < hqcSeedBytes:
-    input[i] = seed[i]
-    i = i + 1
-  input[hqcSeedBytes] = hqcXofDomain
+  ## X/input: the stream to start and everything it starts from.
   shake256AbsorbOnce(X.state, input)
   shake256SqueezeBlocksIntoUnchecked(X.state, X.buf)
   X.pos = 0
-  secureClearPod(input)
 
-## Reference: [HQC-20250822] stretched random stream; stream read for `xofBytes`; pitfall: reads must continue where the last one stopped, not restart at a block edge.
+## Reference: [HQC-20261012] stretched random stream; vector stream start for `xofInit`; pitfall: these streams carry no tag byte since the 2026-10-12 specification, and the seed is always exactly 32 bytes.
+proc xofInit*(X: var HqcXof, seed: openArray[byte])
+    {.role: {helper}, raises: [ValueError].} =
+  ## X/seed: the stream to start, and the 32-byte seed to start it from.
+  if seed.len != hqcSeedBytes:
+    raise newException(ValueError, "HQC XOF seed must be 32 bytes")
+  xofStart(X, seed)
+
+## Reference: [HQC-20261012] HQC.KEM key generation; key stream start for `xofInitKem`; pitfall: the tag byte is the message length k, it differs per parameter set and belongs after the seed.
+proc xofInitKem*(X: var HqcXof, seedKem: openArray[byte], p: HqcParams)
+    {.role: {helper}, raises: [ValueError].} =
+  ## X/seedKem/p: the stream one whole key grows from, the 32-byte secret key,
+  ## and the parameter set.
+  var
+    input = default(array[hqcSeedBytes + 1, byte])
+    i: int = 0
+  if seedKem.len != hqcSeedBytes:
+    raise newException(ValueError, "HQC secret key must be 32 bytes")
+  while i < hqcSeedBytes:
+    input[i] = seedKem[i]
+    i = i + 1
+  input[hqcSeedBytes] = byte(p.messageBytes)
+  xofStart(X, input)
+  secureClearPod(input)
+## Reference: [HQC-20261012] stretched random stream; stream read for `xofBytes`; pitfall: reads must continue where the last one stopped, not restart at a block edge.
 proc xofBytes*(X: var HqcXof, dst: var openArray[byte], o, count: int)
     {.role: {dataFetcher}, raises: [].} =
   ## X/dst/o/count: the stream, the destination, where to write, how much.
@@ -93,7 +109,7 @@ proc xofBytes*(X: var HqcXof, dst: var openArray[byte], o, count: int)
     X.pos = X.pos + take
     produced = produced + take
 
-## Reference: [HQC-20250822] stretched random stream; stream wiping for `xofClear`; pitfall: the sponge state and the pending block both hold key-derived material.
+## Reference: [HQC-20261012] stretched random stream; stream wiping for `xofClear`; pitfall: the sponge state and the pending block both hold key-derived material.
 proc xofClear*(X: var HqcXof) {.role: {helper}, raises: [].} =
   ## X: the stream to forget.
   ## Erase the sponge state and the block still waiting to be read.
@@ -103,7 +119,7 @@ proc xofClear*(X: var HqcXof) {.role: {helper}, raises: [].} =
   secureClearPod(X.buf)
   X.pos = 0
 
-## Reference: [HQC-20250822] hash function I; seed splitting for `hashI`; pitfall: the 64 bytes out are two independent 32-byte seeds, in that order.
+## Reference: [HQC-20261012] hash function I; seed splitting for `hashI`; pitfall: the 64 bytes out are two independent 32-byte seeds, in that order.
 proc hashI*(dst: var openArray[byte], seed: openArray[byte])
     {.role: {helper}, raises: [ValueError].} =
   ## dst/seed: 64 bytes out, one 32-byte seed in.
@@ -119,7 +135,7 @@ proc hashI*(dst: var openArray[byte], seed: openArray[byte])
   input[hqcSeedBytes] = hqcIDomain
   sha3_512Into(dst, input)
 
-## Reference: [HQC-20250822] hash function H; public-key fingerprint for `hashH`; pitfall: the whole encapsulation key is absorbed, seed bytes included.
+## Reference: [HQC-20261012] hash function H; public-key fingerprint for `hashH`; pitfall: the whole encapsulation key is absorbed, seed bytes included.
 proc hashH*(dst: var openArray[byte], ek: openArray[byte])
     {.role: {helper}, raises: [ValueError].} =
   ## dst/ek: 32 bytes out, the whole public key in.
@@ -134,7 +150,7 @@ proc hashH*(dst: var openArray[byte], ek: openArray[byte])
   input[ek.len] = hqcHDomain
   sha3_256Into(dst, input)
 
-## Reference: [HQC-20250822] hash function G; shared secret and encryption randomness for `hashG`; pitfall: the four pieces are absorbed in this exact order, and the first 32 bytes out are the shared secret.
+## Reference: [HQC-20261012] hash function G; shared secret and encryption randomness for `hashG`; pitfall: the four pieces are absorbed in this exact order, and the first 32 bytes out are the shared secret.
 proc hashG*(dst: var openArray[byte], hEk, m, salt: openArray[byte])
     {.role: {helper}, raises: [ValueError].} =
   ## dst/hEk/m/salt: 64 bytes out; the public key fingerprint, the
@@ -165,7 +181,7 @@ proc hashG*(dst: var openArray[byte], hEk, m, salt: openArray[byte])
   input[input.len - 1] = hqcGDomain
   sha3_512Into(dst, input)
 
-## Reference: [HQC-20250822] hash function J; rejection key for `hashJ`; pitfall: the ciphertext is absorbed as u then v then salt, and sigma is the secret that makes the result unguessable.
+## Reference: [HQC-20261012] hash function J; rejection key for `hashJ`; pitfall: the ciphertext is absorbed as u then v then salt, and sigma is the secret that makes the result unguessable.
 proc hashJ*(dst: var openArray[byte], hEk, sigma, u, v, salt: openArray[byte])
     {.role: {helper}, raises: [ValueError].} =
   ## dst/hEk/sigma/u/v/salt: 32 bytes out; the public key fingerprint, the

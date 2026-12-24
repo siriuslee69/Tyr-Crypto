@@ -8,9 +8,10 @@
 ## the key carries its factors, and fall back to the plain exponent when
 ## it does not.
 ##
-## Public verification is the production path. The current heap-backed
-## bigint makes direct-import private signing variable-time until a dedicated
-## fixed-width private-key backend replaces it.
+## The bigint underneath is variable-time. Verification only touches public
+## numbers, so that is fine there. Signing blinds the message and the exponents
+## with fresh random numbers first ("Blinding" below), so the time it takes is
+## not tied to anything a stranger knows.
 
 import runePragmas
 import ../../helpers/bigint
@@ -409,41 +410,91 @@ proc rsaPublicOp(k: RsaPublicKey, m: BigInt): tuple[ok: bool, value: BigInt] {.
     return (ok: false, value: bigZero())
   result = bigModExp(m, k.e, k.n)
 
+## ╭⟢ Blinding <- why the time of a signature says nothing about the key
+##
+## The bigint below takes a little longer for some numbers than for others. A
+## stranger who knows the number m that goes into the secret power, and times
+## many of them, could work out the key. So the secret power never sees m, nor
+## the same exponent twice:
+##
+##   r  = a fresh random number, used once
+##   m  --- times r^e --->  m' = m r^e mod n             looks random
+##   m' --- to the d ---->  s' = m^d r mod n             (r^e)^d = r
+##   s' --- times 1/r --->  s  = m^d mod n               the signature
+##
+##   and with the factors p and q:  dp' = dp + u (p - 1),  u = 64 random bits
+##   (same result, because x^(p-1) = 1 mod p; another chain of steps each time)
+##
+## What it does not hide: the size of the key, which is public anyway.
+
+type
+  RsaBlind = object
+    ## one use: `hide` = r^e mod n, `show` = 1/r mod n
+    hide, show: BigInt
+
+proc newRsaBlind(k: RsaPrivateKey): tuple[ok: bool, blind: RsaBlind] {.
+    role: {truthBuilder}.} =
+  ## k: the key. Draws r until it has an inverse mod n (practically at once:
+  ## an r without one would share a factor with n). Not ok after 64 draws.
+  var
+    r: BigInt = default(BigInt)
+    inv, power: tuple[ok: bool, value: BigInt] = default(tuple[ok: bool, value: BigInt])
+    tries: int = 0
+  while not inv.ok and tries < 64:
+    ## 16 bytes more than n has: the remainder is then evenly spread
+    r = bigMod(bigFromBytesBe(cryptoRandomBytes(bigByteLen(k.n) + 16)), k.n)
+    inv = bigModInv(r, k.n)
+    tries = tries + 1
+  if not inv.ok:
+    return
+  power = bigModExp(r, k.e, k.n)
+  result = (ok: power.ok, blind: RsaBlind(hide: power.value, show: inv.value))
+
+proc blindExponent(d, prime: BigInt): BigInt {.role: {math}.} =
+  ## d/prime: dp and p, or dq and q -> d + u (prime - 1) with a fresh u.
+  var
+    u: BigInt = bigFromBytesBe(cryptoRandomBytes(8))
+  result = bigAdd(d, bigMul(u, bigSub(prime, bigFromUint32(1'u32))))
+
+proc secretPower(k: RsaPrivateKey, m: BigInt): tuple[ok: bool, value: BigInt] {.
+    role: {math}.} =
+  ## k/m: private key and a BLINDED number below n -> m^d mod n.
+  ## Uses the factors when the key carries them (about four times faster).
+  var
+    h, diff: BigInt = default(BigInt)
+    e1, e2: tuple[ok: bool, value: BigInt] = default(tuple[ok: bool, value: BigInt])
+  if not k.hasCrt:
+    return bigModExp(m, k.d, k.n)
+  e1 = bigModExp(bigMod(m, k.p), blindExponent(k.dp, k.p), k.p)
+  e2 = bigModExp(bigMod(m, k.q), blindExponent(k.dq, k.q), k.q)
+  if not e1.ok or not e2.ok:
+    return
+  diff = bigModSub(bigMod(e1.value, k.p), bigMod(e2.value, k.p), k.p)
+  h = bigMod(bigMul(diff, k.qinv), k.p)
+  result = (ok: true, value: bigAdd(e2.value, bigMul(h, k.q)))
+
 proc rsaPrivateOp(k: RsaPrivateKey, m: BigInt): tuple[ok: bool, value: BigInt] {.
     role: {math}.} =
   ## k/m: private key and an integer already reduced below the modulus.
-  ## Uses the CRT path when the key carries usable factors.
+  ## -> m^d mod n, computed on a blinded m (see above).
   var
-    m1, m2, h, diff: BigInt
-    e1, e2: tuple[ok: bool, value: BigInt]
-    check: tuple[ok: bool, value: BigInt]
+    B: tuple[ok: bool, blind: RsaBlind] = default(tuple[ok: bool, blind: RsaBlind])
+    s, check: tuple[ok: bool, value: BigInt] = default(tuple[ok: bool, value: BigInt])
   if bigCmp(m, k.n) >= 0:
-    return (ok: false, value: bigZero())
-  if not k.hasCrt:
-    result = bigModExp(m, k.d, k.n)
-    if not result.ok:
-      return
-    check = bigModExp(result.value, k.e, k.n)
-    if not check.ok or bigCmp(check.value, m) != 0:
-      return (ok: false, value: bigZero())
     return
-  e1 = bigModExp(bigMod(m, k.p), k.dp, k.p)
-  if not e1.ok:
-    return (ok: false, value: bigZero())
-  e2 = bigModExp(bigMod(m, k.q), k.dq, k.q)
-  if not e2.ok:
-    return (ok: false, value: bigZero())
-  m1 = e1.value
-  m2 = e2.value
-  diff = bigModSub(m1, m2, k.p)
-  h = bigMod(bigMul(diff, k.qinv), k.p)
-  result.value = bigAdd(m2, bigMul(h, k.q))
-  # Verify the CRT result against the public exponent. A faulty computation
+  B = newRsaBlind(k)
+  if not B.ok:
+    return
+  s = secretPower(k, bigMod(bigMul(m, B.blind.hide), k.n))
+  if not s.ok:
+    return
+  s.value = bigMod(bigMul(s.value, B.blind.show), k.n)
+  # Verify the result against the public exponent. A faulty CRT computation
   # would otherwise leak the factorization (Boneh-DeMillo-Lipton).
-  check = bigModExp(result.value, k.e, k.n)
+  check = bigModExp(s.value, k.e, k.n)
   if not check.ok or bigCmp(check.value, m) != 0:
-    return (ok: false, value: bigZero())
-  result.ok = true
+    return
+  result = s
 
 proc rsaDigest*(h: RsaHash, msg: openArray[byte]): seq[byte] {.role: {math}.} =
   ## h/msg: hash selector and the message to digest.

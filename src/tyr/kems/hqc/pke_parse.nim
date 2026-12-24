@@ -1,4 +1,4 @@
-## Reference: [HQC-20250822] encryption key parsing; public-key expansion for `ekFromString`; pitfall: `h` is never stored, only the 32-byte seed it grows from.
+## Reference: [HQC-20261012] encryption key parsing; public-key expansion for `ekFromString`; pitfall: `h` is never stored, only the 32-byte seed it grows from.
 proc ekFromString(h, s: var HqcVec, ek: openArray[byte], p: HqcParams)
     {.role: {parser}, raises: [ValueError].} =
   ## h/s/ek/p: the two halves of the public key, its bytes, the parameters.
@@ -18,7 +18,7 @@ proc ekFromString(h, s: var HqcVec, ek: openArray[byte], p: HqcParams)
     i = i + 1
   hqcBytesToWords(s, ek, hqcSeedBytes, p.vecNBytes)
 
-## Reference: [HQC-20250822] decryption key parsing; secret expansion for `dkFromString`; pitfall: this must draw the SAME first fixed-weight vector that key generation drew, so the sampler and its order cannot change.
+## Reference: [HQC-20261012] decryption key parsing; secret expansion for `dkFromString`; pitfall: this must draw the SAME first fixed-weight vector that key generation drew, so the sampler and its order cannot change.
 proc dkFromString(y: var HqcVec, dk: openArray[byte], p: HqcParams)
     {.role: {parser}, raises: [ValueError].} =
   ## y/dk/p: the recovered secret vector, its bytes, and the parameters.

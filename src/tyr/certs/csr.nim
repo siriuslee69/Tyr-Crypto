@@ -20,7 +20,6 @@
 
 import std/strutils
 import ./[der_write, oid]
-import ../helpers/bigint
 import ../signatures/ecdsa_p256
 import runePragmas
 
@@ -87,7 +86,7 @@ proc altNames(names: seq[string]): seq[byte] {.role: dataWriter.} =
   result = derSequence([derOid(oidExtensionRequest),
     derSet([derSequence([ext])])])
 
-proc buildCsrP256*(names: seq[string]; d: BigInt): CsrResult {.
+proc buildCsrP256*(names: seq[string]; d: P256Scalar): CsrResult {.
     role: truthBuilder.} =
   ## names/d: the host names to ask for and the private scalar of the key the
   ## certificate is for -> the request as DER bytes, signed.
@@ -98,7 +97,7 @@ proc buildCsrP256*(names: seq[string]; d: BigInt): CsrResult {.
   result = CsrResult(ok: false, der: @[], err: namesProblem(names))
   if result.err.len > 0:
     return
-  if bigIsZero(d) or bigCmp(d, p256N) >= 0:
+  if not p256ScalarInRange(d):
     result.err = "the private scalar is out of range"
     return
   pub = p256PublicFromScalar(d)

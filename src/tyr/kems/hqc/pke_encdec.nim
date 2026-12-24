@@ -1,3 +1,4 @@
+## Reference: [HQC-20261012] HQC.PKE encryption; ciphertext construction for `pkeEncrypt`; pitfall: r2, e and r1 come off the stream in that order, and swapping any two changes every ciphertext.
 proc pkeEncrypt*(c: var HqcPkeCipher, ek: openArray[byte], m: openArray[byte],
     theta: openArray[byte], p: HqcParams, G: openArray[uint16],
     W: var seq[uint64]) {.role: {encryptor}, raises: [ValueError].} =
@@ -42,7 +43,7 @@ proc pkeEncrypt*(c: var HqcPkeCipher, ek: openArray[byte], m: openArray[byte],
   hqcWipeWords(e)
   hqcWipeWords(tmp)
 
-## Reference: [HQC-20250822] HQC.PKE decryption; message recovery for `pkeDecrypt`; pitfall: decoding never reports failure, so the caller must decide validity by re-encrypting.
+## Reference: [HQC-20261012] HQC.PKE decryption; message recovery for `pkeDecrypt`; pitfall: decoding never reports failure, so the caller must decide validity by re-encrypting.
 proc pkeDecrypt*(m: var openArray[byte], dk: openArray[byte],
     c: HqcPkeCipher, p: HqcParams, W: var seq[uint64])
     {.role: {decryptor}, raises: [ValueError].} =

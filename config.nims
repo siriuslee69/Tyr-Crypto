@@ -73,3 +73,9 @@ if dirExists(thisDir() & "/../Rune-Pragmas/meta"):
   switch("path", thisDir() & "/../Rune-Pragmas/meta")
 if dirExists(thisDir() & "/submodules/Rune-Pragmas/meta"):
   switch("path", thisDir() & "/submodules/Rune-Pragmas/meta")
+
+## Shared promises (needs, gives, keeps). Otter's timing maths imports them.
+if dirExists(thisDir() & "/../Var-Invariants/src"):
+  switch("path", thisDir() & "/../Var-Invariants/src")
+if dirExists(thisDir() & "/submodules/Var-Invariants/src"):
+  switch("path", thisDir() & "/submodules/Var-Invariants/src")

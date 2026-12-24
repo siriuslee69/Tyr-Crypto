@@ -195,6 +195,17 @@
       "note": "Pinned by hash only; ECDSA P-256 is cited against section 6 and appendix D.1.2."
     },
     {
+      "id": "HQC-20261012",
+      "title": "Hamming Quasi-Cyclic (HQC), specification of 2026-10-12",
+      "sourceUrl": "https://pqc-hqc.org/doc/hqc_specifications_2026_10_12.pdf",
+      "downloadUrl": "https://pqc-hqc.org/doc/hqc_specifications_2026_10_12.pdf",
+      "sha256": "009703472472887eed33551df2dab5dfd8c0bd1a98ec944068b6a5679de5a9d5",
+      "bytes": 2025599,
+      "licenseExpression": "NOASSERTION",
+      "gitPolicy": "hash-pin-only",
+      "note": "Reference implementation: https://gitlab.com/pqc-hqc/hqc, tag v5.1.1."
+    },
+    {
       "id": "PQ-SUPPORT",
       "title": "Cross-family constant-time and random-source support",
       "sourceIds": ["FIPS-202", "SP800-90A-R1"],

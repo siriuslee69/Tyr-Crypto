@@ -57,7 +57,7 @@ benchmarks use liboqs rather than compiling this Falcon reference submodule.
 | Falcon | Falcon specification | cache only, ignored | https://falcon-sign.info/falcon.pdf |
 | Classic McEliece | Classic McEliece specification | cache only, ignored | https://classic.mceliece.org/mceliece-spec-20221023.pdf |
 | Classic McEliece | Classic McEliece implementation guide | cache only, ignored | https://classic.mceliece.org/mceliece-impl-20221023.pdf |
-| HQC | HQC specification 2025-08-22 | cache only, ignored | https://pqc-hqc.org/doc/hqc_specifications_2025_08_22.pdf |
+| HQC | HQC specification 2026-10-12 | cache only, ignored | https://pqc-hqc.org/doc/hqc_specifications_2026_10_12.pdf |
 
 ### Applied Mapping
 

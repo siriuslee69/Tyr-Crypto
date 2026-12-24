@@ -278,14 +278,14 @@
       "gitPolicy": "ignored-local-cache"
     },
     {
-      "id": "hqc-specifications-2025-08-22",
-      "title": "HQC specification 2025-08-22",
+      "id": "hqc-specifications-2026-10-12",
+      "title": "HQC specification 2026-10-12",
       "kind": "spec",
-      "localPath": "docs/research/pq_non_ntru_saber/papers/hqc_specifications_2025_08_22.pdf",
-      "sourceUrl": "https://pqc-hqc.org/doc/hqc_specifications_2025_08_22.pdf",
-      "pdfUrl": "https://pqc-hqc.org/doc/hqc_specifications_2025_08_22.pdf",
-      "sha256": "174186cb5fdc0108aad914391360c222f52ea533bfb406146fac124b3a25406d",
-      "bytes": 876126,
+      "localPath": "docs/research/pq_non_ntru_saber/papers/hqc_specifications_2026_10_12.pdf",
+      "sourceUrl": "https://pqc-hqc.org/doc/hqc_specifications_2026_10_12.pdf",
+      "pdfUrl": "https://pqc-hqc.org/doc/hqc_specifications_2026_10_12.pdf",
+      "sha256": "009703472472887eed33551df2dab5dfd8c0bd1a98ec944068b6a5679de5a9d5",
+      "bytes": 2025599,
       "licenseExpression": "NOASSERTION",
       "licenseSource": "No explicit redistribution license found in the local PDF text during review.",
       "gitPolicy": "ignored-local-cache"

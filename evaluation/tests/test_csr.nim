@@ -124,7 +124,7 @@ suite "certificate request":
   # {.testKind: tkEdgeCase, covers: "buildCsrP256".}
   test "a request with no names, too many, a bad name, a name twice or a bad key is refused":
     var
-      d: BigInt = bigFromUint32(7'u32)
+      d: P256Scalar = p256ScalarFromBytes(newSeq[byte](31) & 7'u8).d
       many: seq[string] = @[]
     check not buildCsrP256(@[], d).ok
     for i in 0 .. maxCsrNames:
@@ -133,13 +133,15 @@ suite "certificate request":
     check buildCsrP256(many[0 ..< maxCsrNames], d).ok
     check not buildCsrP256(@["Bad.com"], d).ok
     check buildCsrP256(@["a.com", "a.com"], d).err.contains("twice")
-    check not buildCsrP256(@["a.com"], bigZero()).ok
-    check not buildCsrP256(@["a.com"], p256N).ok
+    check not buildCsrP256(@["a.com"], default(P256Scalar)).ok
+    for i in 0 ..< 32:
+      d[i] = 0xff
+    check not buildCsrP256(@["a.com"], d).ok
 
   # {.testKind: tkIntegration, covers: "buildCsrP256|ecdsaSignP256".}
   test "the signature in the request verifies, and the request holds the public key and the names":
     var
-      d: BigInt = p256RandomScalar()
+      d: P256Scalar = p256RandomScalar()
       r: CsrResult = buildCsrP256(@["example.com", "www.example.com"], d)
       root: DerReadResult = default(DerReadResult)
       kids: tuple[ok: bool, children: seq[DerElement], err: string] = (false, @[], "")
@@ -170,7 +172,7 @@ suite "certificate request":
     else:
       var
         dir: string = getTempDir() / ("tyr_csr_test_" & $getCurrentProcessId())
-        d: BigInt = p256RandomScalar()
+        d: P256Scalar = p256RandomScalar()
         r: CsrResult = buildCsrP256(@["example.com", "www.example.com", "mail.example.org"], d)
         shown: tuple[output: string, exitCode: int] = (output: "", exitCode: 0)
         pubHex: string = hexOf(encodeUncompressedPoint(p256PublicFromScalar(d)))
@@ -193,26 +195,26 @@ suite "certificate request":
   # {.testKind: tkProperty, covers: "p256RandomScalar".}
   test "random scalars are in range and differ":
     var
-      a: BigInt = p256RandomScalar()
-      b: BigInt = p256RandomScalar()
-    check not bigIsZero(a) and bigCmp(a, p256N) < 0
-    check bigCmp(a, b) != 0
+      a: P256Scalar = p256RandomScalar()
+      b: P256Scalar = p256RandomScalar()
+    check p256ScalarInRange(a) and p256ScalarInRange(b)
+    check a != b
 
 suite "reading an EC private key back":
   # {.testKind: tkUnit, covers: "parseEcPrivateKeyPem|parseEcPrivateKeySec1".}
   test "what encodeEcPrivateKeyPem writes is read back to the same scalar":
     var
-      d: BigInt = p256RandomScalar()
-      r: tuple[ok: bool, d: BigInt, err: string] = parseEcPrivateKeyPem(encodeEcPrivateKeyPem(d))
+      d: P256Scalar = p256RandomScalar()
+      r: tuple[ok: bool, d: P256Scalar, err: string] = parseEcPrivateKeyPem(encodeEcPrivateKeyPem(d))
     check r.ok
-    check bigCmp(r.d, d) == 0
+    check r.d == d
     check parseEcPrivateKeySec1(encodeEcPrivateKeySec1(d)).scalar.len == 32
 
   # {.testKind: tkEdgeCase, covers: "parseEcPrivateKeyPem".}
   test "damaged, empty, foreign and out-of-range keys are refused with a reason":
     var
       good: string = encodeEcPrivateKeyPem(p256RandomScalar())
-      zero: seq[byte] = encodeEcPrivateKeySec1(bigFromBytesBe(@[byte 1]))
+      zero: seq[byte] = encodeEcPrivateKeySec1(p256ScalarFromBytes(newSeq[byte](31) & 1'u8).d)
       big: seq[byte] = derSequence([derSmallInteger(1),
         derOctetString(bigToBytesBe(p256N, p256FieldBytes))])
       p384: seq[byte] = derSequence([derSmallInteger(1), derOctetString(newSeq[byte](48))])

@@ -2,6 +2,8 @@
 ## BIKE GF2X <- portable polynomial arithmetic over GF(2)[x]/(x^r - 1)
 ## --------------------------------------------------------------------
 
+import std/bitops
+
 import ./params
 import ./types
 import ./util
@@ -24,59 +26,50 @@ proc gf2xModAdd*(C: var BikePadPoly, A, B: BikePadPoly) =
     C[i] = A[i] xor B[i]
     i = i + 1
 
-## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; finite-field, ring, and transform arithmetic for `gf2xMulBasePort`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
-proc gf2xMulBasePort(C: var seq[uint64], cOff: int, a, b: uint64) =
+## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; finite-field, ring, and transform arithmetic for `mulLow`; pitfall: at most 15 ones may meet in one place, or they carry into the next digit; only the topmost place can collect 16, and what it carries falls off the end.
+proc mulLow(a, b: uint64): uint64 {.inline.} =
+  ## a/b: two bit polynomials -> the low 64 bits of their product.
+  ##
+  ## An ordinary multiplication does the same shifting, but it ADDS, and
+  ## adding carries into the next bit. So each number is split into four parts
+  ## that use only every fourth bit:
+  ##
+  ##   a = ...hgfe dcba   ->   part 0:  ...000e 000a
+  ##                           part 1:  ...00f0 00b0     and so on
+  ##
+  ## Now every bit has three empty places above it that take the carries, and
+  ## masking them away afterwards leaves exactly the exclusive-or. There is no
+  ## table, no comparison and no mask made from a secret bit: nothing a
+  ## compiler could turn into an `if`.
+  const
+    m0 = 0x1111111111111111'u64
+    m1 = 0x2222222222222222'u64
+    m2 = 0x4444444444444444'u64
+    m3 = 0x8888888888888888'u64
   var
-    h: uint64 = 0
-    l: uint64 = 0
-    g1: uint64 = 0
-    g2: uint64 = 0
-    u: array[8, uint64] = default(array[8, uint64])
-    i: int = 0
-    j: int = 0
-    b0m: uint64 = b and ((1'u64 shl 61) - 1'u64)
-    idx: uint64 = 0
-    mask: uint64 = 0
-  u[0] = 0
-  u[1] = b0m
-  u[2] = u[1] shl 1
-  u[3] = u[2] xor b0m
-  u[4] = u[2] shl 1
-  u[5] = u[4] xor b0m
-  u[6] = u[3] shl 1
-  u[7] = u[6] xor b0m
+    a0: uint64 = a and m0
+    a1: uint64 = a and m1
+    a2: uint64 = a and m2
+    a3: uint64 = a and m3
+    b0: uint64 = b and m0
+    b1: uint64 = b and m1
+    b2: uint64 = b and m2
+    b3: uint64 = b and m3
+  result = ((a0 * b0) xor (a1 * b3) xor (a2 * b2) xor (a3 * b1)) and m0
+  result = result or
+    (((a0 * b1) xor (a1 * b0) xor (a2 * b3) xor (a3 * b2)) and m1)
+  result = result or
+    (((a0 * b2) xor (a1 * b1) xor (a2 * b0) xor (a3 * b3)) and m2)
+  result = result or
+    (((a0 * b3) xor (a1 * b2) xor (a2 * b1) xor (a3 * b0)) and m3)
 
-  i = 0
-  while i < 8:
-    idx = uint64(i)
-    l = l xor (u[i] and secureCmpeq64Mask(a and 7'u64, idx))
-    l = l xor ((u[i] shl 3) and secureCmpeq64Mask((a shr 3) and 7'u64, idx))
-    h = h xor ((u[i] shr 61) and secureCmpeq64Mask((a shr 3) and 7'u64, idx))
-    i = i + 1
-
-  i = 6
-  while i < 64:
-    g1 = 0'u64
-    g2 = 0'u64
-    j = 0
-    while j < 8:
-      idx = uint64(j)
-      g1 = g1 xor (u[j] and secureCmpeq64Mask((a shr i) and 7'u64, idx))
-      g2 = g2 xor (u[j] and secureCmpeq64Mask((a shr (i + 3)) and 7'u64, idx))
-      j = j + 1
-    l = l xor (g1 shl i) xor (g2 shl (i + 3))
-    h = h xor (g1 shr (64 - i)) xor (g2 shr (64 - (i + 3)))
-    i = i + 6
-
-  i = 61
-  while i < 64:
-    mask = 0'u64 - ((b shr i) and 1'u64)
-    l = l xor ((a shl i) and mask)
-    h = h xor ((a shr (64 - i)) and mask)
-    i = i + 1
-
-  C[cOff] = l
-  C[cOff + 1] = h
+## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; finite-field, ring, and transform arithmetic for `gf2xMulBasePort`; pitfall: the product has 127 bits, so the mirrored half comes out one place too high.
+proc gf2xMulBasePort(C: var seq[uint64], cOff: int, a, b: uint64) =
+  ## C/cOff/a/b: where the two result words go, and the two bit polynomials.
+  ## The high half is the low half of the mirrored numbers, mirrored back:
+  ##   high(a * b) = mirror(low(mirror(a) * mirror(b))) shr 1
+  C[cOff] = mulLow(a, b)
+  C[cOff + 1] = reverseBits(mulLow(reverseBits(a), reverseBits(b))) shr 1
 
 ## Reference: [BIKE-5.2] sections 2-4, BIKE KEM and BGF decoder algorithms; finite-field, ring, and transform arithmetic for `gf2xSqrPort`; pitfall: preserve the cited equations, fixed bounds, and representation invariants.
 proc gf2xSqrPort(A: BikePadPoly): BikeDoublePadPoly =

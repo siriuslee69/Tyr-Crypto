@@ -172,6 +172,34 @@ suite "bike tyr":
     check ffFallback == ff0.sharedSecret
     check ffFallback != env.sharedSecret
 
+  # {.testKind: tkEdgeCase, covers: "parseSecretKey|secretIndexListIsValid".}
+  test "BIKE refuses a secret key whose positions are damaged, doubled or out of range":
+    var
+      seed: seq[byte] = newSeq[byte](64)
+      coins: seq[byte] = newSeq[byte](64)
+      bad: seq[byte] = @[]
+    fillBikeSeed(seed, 31)
+    fillBikeSeed(coins, 62)
+    let kp = custom_bike.bikeTyrKeypairDerand(custom_bike.bikeL1, seed)
+    let env = custom_bike.bikeTyrEncapsDerand(custom_bike.bikeL1, kp.publicKey, coins)
+    ## the key starts with 71 positions of 4 bytes, lowest byte first
+    for o in [0, 4 * 35, 4 * 70, 4 * 71, 4 * 141]:
+      bad = kp.secretKey
+      bad[o] = bad[o] xor 1'u8                 ## another position
+      expect ValueError:
+        discard custom_bike.bikeTyrDecaps(custom_bike.bikeL1, bad, env.ciphertext)
+      bad = kp.secretKey
+      bad[o + 3] = 0x80'u8                     ## far beyond r
+      expect ValueError:
+        discard custom_bike.bikeTyrDecaps(custom_bike.bikeL1, bad, env.ciphertext)
+    bad = kp.secretKey
+    for i in 0 ..< 4:
+      bad[4 + i] = bad[i]                       ## position 1 = position 0
+    expect ValueError:
+      discard custom_bike.bikeTyrDecaps(custom_bike.bikeL1, bad, env.ciphertext)
+    check custom_bike.bikeTyrDecaps(custom_bike.bikeL1, kp.secretKey, env.ciphertext) ==
+      env.sharedSecret
+
   test "BIKE rejects non-canonical public and secret key encodings":
     var
       keypairRandom = newSeq[byte](64)

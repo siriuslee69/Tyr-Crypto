@@ -9,94 +9,71 @@
 ## byte-for-byte the same public key, secret key, ciphertext and shared
 ## secret out as the reference implementation.
 ##
-## How the seed becomes a transcript
-## ---------------------------------
-## HQC does not use the AES generator the other families use. Its vectors
-## are produced from a SHAKE-256 stream, so this file rebuilds that:
+## How the published file is made
+## ------------------------------
+## The HQC team publishes one text file per parameter set. This test
+## rebuilds that file, byte for byte, and compares its SHA-256:
 ##
 ##   entropy 00 01 02 ... 2F
-##        |
-##        |  SHAKE-256( entropy || 00 )
+##        |  NIST AES-256-CTR generator ("root")
 ##        v
-##   outer stream ---- 48 bytes per record ----> seed
-##                                                 |
-##                                SHAKE-256( seed || 00 )
-##                                                 v
-##                                       inner stream
-##                                       [0 .. 31]  keypair
-##                                       [32 ..  ]  message, then salt
+##   seed (48 bytes per record) --> NIST generator again ("record")
+##                                    1st draw  32 bytes     the secret key
+##                                    2nd draw  16, 24 or 32 the message
+##                                    3rd draw  16 bytes     the salt
 ##
-## Each record is then printed in the NIST response-file layout and the
-## whole transcript is hashed:
-##
+##   # HQC-1
+##   (empty line)
 ##   count = 0
 ##   seed = <96 hex digits>
 ##   pk = ...
 ##   sk = ...
 ##   ct = ...
 ##   ss = ...
+##   (empty line)
+##   count = 1
+##   ...
 ##
-## The expected hashes live in the pinned liboqs checkout under
-## `submodules/`, which carries the same HQC version this port follows.
+## The three draws are three separate calls. The generator renews itself after
+## every call, so one draw of the same total length would give other bytes.
 ##
-## Reference: [HQC-20250822] published known-answer values; transcript
-## layout from liboqs `tests/kat_kem.c` and its SHAKE-256 KAT generator
-## in `tests/test_helpers.c`.
+## Where the expected hashes come from
+## -----------------------------------
+## `kats/ref/hqc-{1,3,5}/PQCkemKAT_32.rsp` in the reference repository
+## https://gitlab.com/pqc-hqc/hqc, tag v5.1.1 (the files are the same in
+## v5.1.0). "all" is the SHA-256 of the whole file; "single" is the SHA-256
+## of its beginning, up to and without the line `count = 1`. The liboqs copy
+## under `submodules/` still carries the 2025 version of HQC, whose vectors
+## differ, so its list is not used here.
+##
+## Reference: [HQC-20261012] published known-answer values.
 
-import std/[json, os, strutils, unittest]
+import std/unittest
 
 import runePragmas
-import ../paths
-import ../../src/tyr/hashes/sha256/sha256
-import ../../src/tyr/hashes/sha3 as tyr_sha3
+import ./kem_kat_support
 import ../../src/tyr/kems/hqc as custom_hqc
 
+type
+  HqcKatExpected = object
+    single, all: string
+
 const
-  hqcKatPrngDomain = 0'u8
-    ## The tag byte the HQC vector generator appends to its seed.
-  hqcKatSeedBytes = 48
-    ## Every record starts from 48 bytes of the outer stream.
-  hqcKatFullCounts = 100
-    ## How many records the published "all" hash covers.
+  hqcKatFullCounts {.used.} = 100
+    ## How many records a published file holds.
+  hqcKatExpected: array[custom_hqc.HqcVariant, HqcKatExpected] = [
+    HqcKatExpected(
+      single: "35614f4658191f085701fc55c5168b936394c47739848ec5259cb3eac9824fa3",
+      all: "c3f6ce304a00685e3aa356ef7cd81dbb35d985a1ff7123610bed9582e3638c1e"),
+    HqcKatExpected(
+      single: "cddabe3a1b875942138def744a5a39ff4ab302e3a8e3131d6840acccb41ea30d",
+      all: "7dcb2b670d1e108c0d7dc0c88b466c63c121de5ac4f96fd2e868c7040065a4ff"),
+    HqcKatExpected(
+      single: "f1af4eece4adee1b8f0d64774a68a8a5d2e0ca071c209d8529e728947f4b5bdf",
+      all: "e5066df4ec3dbe012d60a4a66ce5e0c2f1996d11af8a8eb66333f15b51095edb")]
+  hqcKatTitle: array[custom_hqc.HqcVariant, string] = ["HQC-1", "HQC-3", "HQC-5"]
 
-## Reference: [HQC-20250822] known-answer vector generation; seeded stream for `hqcKatStream`; pitfall: the tag byte goes after the seed, and the stream must be one continuous squeeze.
-proc hqcKatStream(seed: openArray[byte], outLen: int): seq[byte] {.role: {dataFetcher}.} =
-  ## seed/outLen: what to stretch, and how many bytes are wanted.
-  ## The SHAKE-256 stream the HQC vector generator uses.
-  var
-    input: seq[byte] = @[]
-    i: int = 0
-  input = newSeq[byte](seed.len + 1)
-  while i < seed.len:
-    input[i] = seed[i]
-    i = i + 1
-  input[seed.len] = hqcKatPrngDomain
-  result = shake256(input, outLen)
-
-## Reference: [HQC-20250822] known-answer vector layout; hexadecimal rendering for `appendHqcHexUpper`; pitfall: the layout uses upper case, and an empty field prints as `00`.
-proc appendHqcHexUpper(dst: var string, A: openArray[byte]) {.role: {dataWriter}.} =
-  ## dst/A: the transcript being built, and the bytes to render.
-  const
-    lut = "0123456789ABCDEF"
-  var
-    i: int = 0
-  if A.len == 0:
-    dst.add("00")
-    return
-  while i < A.len:
-    dst.add(lut[int(A[i] shr 4)])
-    dst.add(lut[int(A[i] and 0x0f'u8)])
-    i = i + 1
-
-## Reference: [HQC-20250822] known-answer vector layout; one labelled line for `appendHqcBstr`; pitfall: every line ends with a newline, including the last one of a record.
-proc appendHqcBstr(dst: var string, label: string, A: openArray[byte])
-    {.role: {dataWriter}.} =
-  ## dst/label/A: the transcript, the field name, and its bytes.
-  dst.add(label)
-  appendHqcHexUpper(dst, A)
-  dst.add("\n")
-
-## Reference: [HQC-20250822] known-answer vector generation; transcript construction for `hqcTranscript`; pitfall: a blank line separates records but must not follow the last one.
+## Reference: [HQC-20261012] known-answer vector generation; transcript construction for `hqcTranscript`; pitfall: message and salt are two draws from the generator, and an empty line follows every record, the last one too.
 proc hqcTranscript(v: custom_hqc.HqcVariant, counts: int): string
     {.role: {orchestrator}.} =
   ## v/counts: the parameter set, and how many records to produce.
@@ -104,93 +81,60 @@ proc hqcTranscript(v: custom_hqc.HqcVariant, counts: int): string
   ## survives its own round trip on the way.
   var
     p: custom_hqc.HqcParams = params(v)
-    entropy: seq[byte] = @[]
-    outer: seq[byte] = @[]
-    seed48: seq[byte] = @[]
-    inner: seq[byte] = @[]
+    entropy = default(array[kemKatSeedBytes, byte])
+    root = default(PqNistDrbgState)
+    record = default(PqNistDrbgState)
+    seed: seq[byte] = @[]
+    seedKem: seq[byte] = @[]
+    coins: seq[byte] = @[]
     kp = default(custom_hqc.HqcTyrKeypair)
     env = default(custom_hqc.HqcTyrCipher)
-    shared: seq[byte] = @[]
     count: int = 0
     i: int = 0
-  entropy = newSeq[byte](hqcKatSeedBytes)
-  i = 0
-  while i < hqcKatSeedBytes:
+  while i < kemKatSeedBytes:
     entropy[i] = byte(i)
     i = i + 1
-  outer = hqcKatStream(entropy, hqcKatSeedBytes * counts)
-  count = 0
+  root = initNistDrbg(entropy)
+  result = "# " & hqcKatTitle[v] & "\n\n"
   while count < counts:
-    seed48 = outer[hqcKatSeedBytes * count ..< hqcKatSeedBytes * (count + 1)]
-    inner = hqcKatStream(seed48, p.keypairRandomBytes + p.encapsRandomBytes)
-    kp = custom_hqc.hqcTyrKeypairDerand(v, inner[0 ..< p.keypairRandomBytes])
-    env = custom_hqc.hqcTyrEncapsDerand(v, kp.publicKey,
-      inner[p.keypairRandomBytes ..< p.keypairRandomBytes + p.encapsRandomBytes])
-    shared = custom_hqc.hqcTyrDecaps(v, kp.secretKey, env.ciphertext)
-    check shared == env.sharedSecret
+    seed = nistDrbgRandomBytes(root, kemKatSeedBytes)
+    record = initNistDrbg(seed)
+    seedKem = nistDrbgRandomBytes(record, p.keypairRandomBytes)
+    coins = nistDrbgRandomBytes(record, p.messageBytes)
+    coins.add(nistDrbgRandomBytes(record, hqcSaltBytes))
+    kp = custom_hqc.hqcTyrKeypairDerand(v, seedKem)
+    env = custom_hqc.hqcTyrEncapsDerand(v, kp.publicKey, coins)
+    check custom_hqc.hqcTyrDecaps(v, kp.secretKey, env.ciphertext) == env.sharedSecret
     result.add("count = " & $count & "\n")
-    appendHqcBstr(result, "seed = ", seed48)
-    appendHqcBstr(result, "pk = ", kp.publicKey)
-    appendHqcBstr(result, "sk = ", kp.secretKey)
-    appendHqcBstr(result, "ct = ", env.ciphertext)
-    appendHqcBstr(result, "ss = ", env.sharedSecret)
-    if count != counts - 1:
-      result.add("\n")
+    appendKatField(result, "seed = ", seed)
+    appendKatField(result, "pk = ", kp.publicKey)
+    appendKatField(result, "sk = ", kp.secretKey)
+    appendKatField(result, "ct = ", env.ciphertext)
+    appendKatField(result, "ss = ", env.sharedSecret)
+    result.add("\n")
     count = count + 1
 
-## Reference: [HQC-20250822] known-answer vector corpus; corpus lookup for `hqcKatJsonPath`; pitfall: the workspace also holds an older liboqs whose HQC predates this specification, so the pinned submodule is the only correct source.
-proc hqcKatJsonPath(): string {.role: {parser}.} =
-  ## Where the pinned expected hashes live.
-  result = joinPath(repoRootFrom(currentSourcePath()), "submodules",
-    "cNimWrapper", "submodules", "liboqs", "tests", "KATs", "kem", "kats.json")
-
-## Reference: [HQC-20250822] known-answer vector corpus; expected-hash lookup for `hqcExpectedKatHash`; pitfall: the corpus keys are the liboqs algorithm names, not the Tyr variant names.
-proc hqcExpectedKatHash(name, field: string): string {.role: {parser}.} =
-  ## name/field: the liboqs algorithm name, and "single" or "all".
-  result = parseJson(readFile(hqcKatJsonPath()))[name][field].getStr().toLowerAscii()
-
-## Reference: [HQC-20250822] known-answer vector comparison; transcript fingerprint for `hqcTranscriptHash`; pitfall: the transcript is hashed as raw bytes, exactly as written to a file.
-proc hqcTranscriptHash(t: string): string {.role: {math}.} =
-  ## t: the rendered transcript.
-  var
-    digest = default(Sha256Digest)
-    i: int = 0
-  digest = sha256Hash(cast[seq[byte]](t))
-  while i < digest.len:
-    result.add(toHex(int(digest[i]), 2).toLowerAscii())
-    i = i + 1
-
 suite "hqc kat":
-  # {.testKind: tkRegression.}
-  test "HQC-1 single KAT hash matches the published corpus":
-    check hqcTranscriptHash(hqcTranscript(custom_hqc.hqc1, 1)) ==
-      hqcExpectedKatHash("HQC-1", "single")
-
-  # {.testKind: tkRegression.}
-  test "HQC-3 single KAT hash matches the published corpus":
-    check hqcTranscriptHash(hqcTranscript(custom_hqc.hqc3, 1)) ==
-      hqcExpectedKatHash("HQC-3", "single")
-
-  # {.testKind: tkRegression.}
-  test "HQC-5 single KAT hash matches the published corpus":
-    check hqcTranscriptHash(hqcTranscript(custom_hqc.hqc5, 1)) ==
-      hqcExpectedKatHash("HQC-5", "single")
+  # {.testKind: tkRegression, covers: "hqcTyrKeypairDerand|hqcTyrEncapsDerand|hqcTyrDecaps".}
+  test "the first published record comes out byte for byte, for all three sets":
+    for v in custom_hqc.HqcVariant:
+      checkpoint(hqcKatTitle[v])
+      check kemKatTranscriptHash(hqcTranscript(v, 1)) == hqcKatExpected[v].single
 
   when defined(tyrHqcFullKat):
     ## All hundred records per parameter set. Slow enough to want a
     ## release build, which is what the `test_hqc_kat_full` task does.
-    # {.testKind: tkRegression.}
-    test "HQC-1 all-100 KAT hash matches the published corpus":
-      check hqcTranscriptHash(hqcTranscript(custom_hqc.hqc1, hqcKatFullCounts)) ==
-        hqcExpectedKatHash("HQC-1", "all")
+    # {.testKind: tkRegression, covers: "hqcTyrKeypairDerand|hqcTyrEncapsDerand|hqcTyrDecaps".}
+    test "the whole published file, 100 records, comes out for HQC-1":
+      check kemKatTranscriptHash(hqcTranscript(custom_hqc.hqc1, hqcKatFullCounts)) ==
+        hqcKatExpected[custom_hqc.hqc1].all
 
-    # {.testKind: tkRegression.}
-    test "HQC-3 all-100 KAT hash matches the published corpus":
-      check hqcTranscriptHash(hqcTranscript(custom_hqc.hqc3, hqcKatFullCounts)) ==
-        hqcExpectedKatHash("HQC-3", "all")
+    # {.testKind: tkRegression, covers: "hqcTyrKeypairDerand|hqcTyrEncapsDerand|hqcTyrDecaps".}
+    test "the whole published file, 100 records, comes out for HQC-3":
+      check kemKatTranscriptHash(hqcTranscript(custom_hqc.hqc3, hqcKatFullCounts)) ==
+        hqcKatExpected[custom_hqc.hqc3].all
 
-    # {.testKind: tkRegression.}
-    test "HQC-5 all-100 KAT hash matches the published corpus":
-      check hqcTranscriptHash(hqcTranscript(custom_hqc.hqc5, hqcKatFullCounts)) ==
-        hqcExpectedKatHash("HQC-5", "all")
-
+    # {.testKind: tkRegression, covers: "hqcTyrKeypairDerand|hqcTyrEncapsDerand|hqcTyrDecaps".}
+    test "the whole published file, 100 records, comes out for HQC-5":
+      check kemKatTranscriptHash(hqcTranscript(custom_hqc.hqc5, hqcKatFullCounts)) ==
+        hqcKatExpected[custom_hqc.hqc5].all

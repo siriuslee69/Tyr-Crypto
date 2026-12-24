@@ -26,43 +26,55 @@
 ## Shifting that top bit down to position 0 and negating spreads it back
 ## across the whole word.
 ##
-## Reference: [HQC-20250822] constant-time requirements; mask idioms taken
+## Every mask passes through `ctBarrier` (helpers/secure_memory) on its way out.
+## Without it a compiler can see that a mask is only ever 0 or all ones and turn
+## the blend back into the very `if` this file exists to avoid. That is not a
+## theory: ePrint 2026/693 read keys out of the official HQC code that way.
+##
+## Reference: [HQC-20261012] constant-time requirements; mask idioms taken
 ## from the reference implementation's `vector.c` and `reed_solomon.c`.
 
 import runePragmas
+import ../../helpers/secure_memory
 
-## Reference: [HQC-20250822] constant-time requirements; non-zero test for `maskNonZero32`; pitfall: must not branch and must read the whole word.
+## Reference: [HQC-20261012] constant-time requirements; bit spreading for `maskOfBit32`; pitfall: only the lowest bit counts, the rest is ignored.
+proc maskOfBit32*(x: uint32): uint32 {.inline, role: {helper}, raises: [].} =
+  ## x: the value whose lowest bit decides.
+  ## All ones when that bit is set, all zeros when it is not.
+  result = ctBarrier(0'u32 - (x and 1'u32))
+
+## Reference: [HQC-20261012] constant-time requirements; non-zero test for `maskNonZero32`; pitfall: must not branch and must read the whole word.
 proc maskNonZero32*(x: uint32): uint32 {.inline, role: {helper}, raises: [].} =
   ## x: the value to test.
   ## All ones when `x` is not zero, all zeros when it is.
-  result = 0'u32 - ((x or (0'u32 - x)) shr 31)
+  result = ctBarrier(0'u32 - ((x or (0'u32 - x)) shr 31))
 
-## Reference: [HQC-20250822] constant-time requirements; equality test for `maskEqual32`; pitfall: must not branch and must read the whole word.
+## Reference: [HQC-20261012] constant-time requirements; equality test for `maskEqual32`; pitfall: must not branch and must read the whole word.
 proc maskEqual32*(a, b: uint32): uint32 {.inline, role: {helper}, raises: [].} =
   ## a/b: the two values to compare.
   ## All ones when they are equal, all zeros when they differ.
   result = not maskNonZero32(a xor b)
 
-## Reference: [HQC-20250822] constant-time requirements; ordering test for `maskLess32`; pitfall: only valid while both inputs stay below 2^31.
+## Reference: [HQC-20261012] constant-time requirements; ordering test for `maskLess32`; pitfall: only valid while both inputs stay below 2^31.
 proc maskLess32*(a, b: uint32): uint32 {.inline, role: {helper}, raises: [].} =
   ## a/b: the two values to compare, both below 2^31.
   ## All ones when `a` is smaller than `b`, all zeros otherwise. The
   ## subtraction borrows into the top bit exactly when `a` is smaller.
-  result = 0'u32 - ((a - b) shr 31)
+  result = ctBarrier(0'u32 - ((a - b) shr 31))
 
-## Reference: [HQC-20250822] constant-time requirements; narrowed non-zero test for `maskNonZero16`; pitfall: the Reed-Solomon code needs these masks at 16 bits wide.
+## Reference: [HQC-20261012] constant-time requirements; narrowed non-zero test for `maskNonZero16`; pitfall: the Reed-Solomon code needs these masks at 16 bits wide.
 proc maskNonZero16*(x: uint16): uint16 {.inline, role: {helper}, raises: [].} =
   ## x: the value to test.
   ## All ones when `x` is not zero, all zeros when it is.
   result = uint16(maskNonZero32(uint32(x)) and 0xffff'u32)
 
-## Reference: [HQC-20250822] constant-time requirements; narrowed equality test for `maskEqual16`; pitfall: the Reed-Solomon code needs these masks at 16 bits wide.
+## Reference: [HQC-20261012] constant-time requirements; narrowed equality test for `maskEqual16`; pitfall: the Reed-Solomon code needs these masks at 16 bits wide.
 proc maskEqual16*(a, b: uint32): uint16 {.inline, role: {helper}, raises: [].} =
   ## a/b: the two values to compare.
   ## All ones when they are equal, all zeros when they differ.
   result = uint16(maskEqual32(a, b) and 0xffff'u32)
 
-## Reference: [HQC-20250822] constant-time requirements; narrowed ordering test for `maskLess16`; pitfall: only valid while both inputs stay below 2^31.
+## Reference: [HQC-20261012] constant-time requirements; narrowed ordering test for `maskLess16`; pitfall: only valid while both inputs stay below 2^31.
 proc maskLess16*(a, b: uint32): uint16 {.inline, role: {helper}, raises: [].} =
   ## a/b: the two values to compare, both below 2^31.
   ## All ones when `a` is smaller than `b`, all zeros otherwise.

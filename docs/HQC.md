@@ -7,9 +7,15 @@ wire means, which file does which job, and how to check the result
 against the published vectors. Read `docs/ALGORITHMS.md` first if you
 only want the sizes and the speed.
 
-Everything here follows the HQC specification of **2025-08-22**, the
-revision NIST selected in March 2025 as the backup key exchange it plans
-to standardise beside ML-KEM.
+Everything here follows the HQC specification of **2026-10-12**
+(reference implementation v5.1.1). HQC is the backup key exchange NIST
+plans to standardise beside ML-KEM; it was picked in March 2025, and the
+standard itself is not published yet.
+
+> **Not compatible with the 2025-08-22 version.** Error weights, both
+> codes and the secret key changed. A key or ciphertext made by the older
+> version (Tyr before 2026-12-24, liboqs before it follows v5.1) does not
+> work here: the two sides end up with different secrets.
 
 ---
 
@@ -22,7 +28,7 @@ are long: 17,669 bits for HQC-1. Tyr stores one as 64 bits per machine
 word, lowest bit first.
 
 **Def. 2 — weight.** How many 1-bits a bit string has. A string of 17,669
-bits with 66 ones has *weight 66*. HQC calls such a string **sparse**.
+bits with 67 ones has *weight 67*. HQC calls such a string **sparse**.
 
 **Def. 3 — codeword.** A bit string produced by an error-correcting code.
 Codewords are chosen far apart from each other, so a damaged codeword can
@@ -110,9 +116,9 @@ Concrete numbers for HQC-1:
      -> 46-byte Reed-Solomon codeword (30 check bytes, 16 message bytes)
      -> 46 blocks of 384 bits          = 17,664 bits
    each 384-bit block is one 128-bit codeword written three times
-   about 6,300 of those 17,664 bits arrive flipped
-   each block therefore carries roughly 137 wrong bits out of 384
-   two different 384-bit codewords differ in 192 places, so 137 is
+   about 6,090 of those 17,664 bits arrive flipped (measured)
+   each block therefore carries roughly 132 wrong bits out of 384
+   two different 384-bit codewords differ in 192 places, so 132 is
      comfortably closer to the right one than to any other
 ```
 
@@ -139,24 +145,38 @@ lowest bit of a bit string first; there are no integers to byte-swap.
 - `s` — the 17,669-bit string `x + y·h`, packed 8 bits per byte. The top
   3 bits of the last byte are always zero.
 
-### 4.2 Secret key — 2,321 bytes
+### 4.2 Secret key — 32 bytes
 
 ```
-   +------------------------+----------+---------+----------+
-   |       public key       | seed_dk  |  sigma  | seed_kem |
-   |       2,241 bytes      | 32 bytes |16 bytes | 32 bytes |
-   +------------------------+----------+---------+----------+
-   0                      2241      2273      2289       2321
+   +------------+
+   |  seed_kem  |
+   |  32 bytes  |
+   +------------+
+   0           32
 ```
 
-- The public key is repeated verbatim, so decapsulation can re-encrypt
-  without being handed one.
-- `seed_dk` — the 32 bytes `x` and `y` are regrown from. This is the
-  whole secret; everything else is convenience.
-- `sigma` — the rejection secret. Mixed into the fake shared secret
-  returned for a bad ciphertext, so the fake cannot be predicted.
-- `seed_kem` — the seed the entire key grew from, kept so a holder can
-  regenerate the key. **Decapsulation never reads it.**
+The secret key is one seed. Everything the owner needs grows from it
+again on every decapsulation:
+
+```
+   seed_kem || k                              k = 16, 24 or 32 (one byte)
+       |
+       |  SHAKE-256
+       v
+   [ seed_pke 32 ][ sigma  k bytes ]
+       |                 `---- the rejection secret, mixed into the fake
+       |                       shared secret returned for a bad ciphertext
+       |  SHA3-512, tag 02
+       v
+   [ seed_dk 32 ][ seed_ek 32 ]
+       |              `------- h, and with it the public key
+       `---------------------- the sparse strings y and x
+```
+
+- The byte `k` makes one seed give unrelated keys in the three sets.
+- What it costs: decapsulation repeats the key generation, about a third
+  more time. What it brings: 32 bytes to store, and no way for the parts
+  of a stored key to disagree with each other.
 
 ### 4.3 Ciphertext — 4,433 bytes
 
@@ -187,12 +207,12 @@ lowest bit of a bit string first; there are no integers to byte-swap.
 | `n1` (bytes) | 46 | 56 | 90 |
 | `n2` (bits) | 384 | 640 | 640 |
 | repeats per byte | 3 | 5 | 5 |
-| `omega` (weight of x, y) | 66 | 100 | 131 |
-| `omega_r` / `omega_e` | 75 | 114 | 149 |
+| `omega` (weight of x, y) | 67 | 101 | 132 |
+| `omega_r` / `omega_e` | 76 | 114 | 150 |
 | message bytes | 16 | 24 | 32 |
 | `delta` (bytes repairable) | 15 | 16 | 29 |
 | public key | 2,241 | 4,514 | 7,237 |
-| secret key | 2,321 | 4,602 | 7,333 |
+| secret key | 32 | 32 | 32 |
 | ciphertext | 4,433 | 8,978 | 14,421 |
 | shared secret | 32 | 32 | 32 |
 
@@ -204,19 +224,21 @@ interchangeable between the two.
 
 ## 6. The five hashes and where each tag goes ❖
 
-Every use of SHA3 or SHAKE appends one tag byte **after** its input, so
-two different uses can never collide.
+A tag byte, where there is one, goes **after** the input, so two different
+uses can never collide.
 
 | name | function | input, in order | tag | output |
 |---|---|---|---|---|
-| XOF | SHAKE-256 | seed (32) | `01` | as much as asked for |
+| XOF, key | SHAKE-256 | seed_kem (32) | `10`, `18` or `20` | seed_pke, then sigma |
+| XOF, vectors | SHAKE-256 | seed (32) | none | as much as asked for |
 | `I` | SHA3-512 | seed (32) | `02` | 64 bytes: seed_dk, seed_ek |
 | `H` | SHA3-256 | whole public key | `01` | 32 bytes |
 | `G` | SHA3-512 | H(pk), message, salt | `00` | 64 bytes: K, then theta |
 | `J` | SHA3-256 | H(pk), sigma, u, v, salt | `03` | 32 bytes: reject key |
 
-`XOF` and `H` share the tag value `01` and never collide, because one is
-SHAKE-256 and the other is SHA3-256 — different functions entirely.
+The tag of the key stream is the message length k in hexadecimal. The
+vector streams need no tag: they are SHAKE-256 and the four hashes are SHA3,
+which are different functions entirely.
 
 ---
 
@@ -233,7 +255,7 @@ SHAKE-256 and the other is SHA3-256 — different functions entirely.
        -> seed_ek -> XOF -> h               (dense, uniform)
        -> s = x + y·h
      public key = seed_ek || s
-     secret key = public key || seed_dk || sigma || seed_kem
+     secret key = the 32 random bytes themselves
 
         public key  ------------------------------->
 
@@ -249,6 +271,7 @@ SHAKE-256 and the other is SHA3-256 — different functions entirely.
         <-----------------------------  ciphertext
 
    hqcTyrDecaps(hqc1, sk, ct)
+     sk -> XOF -> the whole key again, as above
      m' = decode( v - Truncate(u·y) )
      K', theta' = G( H(pk), m', salt )
      rebuild u', v' from m' and theta'
@@ -274,10 +297,8 @@ produced honestly from some message cannot be rebuilt, so it gets `Kbar`
      util.nim          words <-> bytes, wiping, truncation, comparison
      masks.nim         yes/no answers as bit patterns, never as branches
      gf.nim            arithmetic in GF(2^8): one byte times one byte
-     fft.nim           evaluate one polynomial at all 256 byte values
-     fft_radix.nim     the algebraic split the FFT descends through
-     reed_solomon.nim  the outer code: repair whole wrong bytes
-     rs_locate.nim     step 1-3 of decoding: WHICH bytes are wrong
+     reed_solomon.nim  the outer code: repair the wrong message bytes
+     rs_locate.nim     step 1-3 of decoding: WHICH message bytes are wrong
      rs_repair.nim     step 4-5 of decoding: by HOW MUCH each is wrong
      reed_muller.nim   the inner code: one byte out of a noisy block
      code.nim          the two stacked, encode and decode
@@ -303,7 +324,7 @@ methods to get them.
 | routine | `sampleFixedWeightKey` | `sampleFixedWeightEnc` |
 | method | reject biased draws, reject repeats | draw a fixed count, repair repeats |
 | bias | none | vanishingly small |
-| running time | depends on the draws | always the same |
+| running time | shows how many draws were thrown away | always the same |
 
 Encryption runs on data an attacker can influence, so a fixed amount of
 work matters more there than perfect uniformity. Key generation runs on
@@ -331,28 +352,43 @@ nimble test_hqc_kat_full     # all 100 published records per parameter set
 ```
    entropy 00 01 02 ... 2F
        |
-       |  SHAKE-256( entropy || 00 )
+       |  NIST generator (AES-256 in counter mode)
        v
-   outer stream --- 48 bytes per record ---> seed
-                                               |
-                             SHAKE-256( seed || 00 )
-                                               v
-                                        inner stream
-                                        [0 .. 31]   keypair randomness
-                                        [32 ..  ]   message, then salt
+   outer generator --- 48 bytes per record ---> seed
+                                                 |
+                                    NIST generator, started from seed
+                                                 v
+                                   1st draw   32 bytes      the secret key
+                                   2nd draw   k bytes       the message
+                                   3rd draw   16 bytes      the salt
 ```
 
 Each record is printed as `count / seed / pk / sk / ct / ss` in upper-case
-hexadecimal, and the SHA-256 of the whole transcript is compared against
-`submodules/cNimWrapper/submodules/liboqs/tests/KATs/kem/kats.json`.
+hexadecimal, and the SHA-256 of the whole file is compared against the file
+the HQC team publishes (`kats/ref/hqc-{1,3,5}/PQCkemKAT_32.rsp`, tag
+[v5.1.1](https://gitlab.com/pqc-hqc/hqc)). The hashes stand in the test.
 
-> **The workspace holds two liboqs checkouts.** The older one beside the
-> repository still carries `HQC-128/192/256` from the superseded
-> revision. Only the pinned submodule matches this port. The test points
-> at the submodule for exactly that reason.
+> **liboqs is not used for HQC.** The copies in this workspace still carry
+> the 2025 version, whose vectors differ.
 
 All 300 published records — 100 for each of HQC-1, HQC-3 and HQC-5 —
 reproduce byte for byte.
+
+---
+
+### Does a secret reach an `if`?
+
+```sh
+nimble evaluate_secret_branches   # needs nix, which fetches valgrind for the run
+```
+
+Runs the real decapsulation with the secret bytes marked, under gcc and
+clang, and lists every `if` and every memory address they reach. For HQC only
+the rejection count above is left. Why it matters: in ePrint 2026/693 a
+compiler turned a careful mask of the official code back into an `if`, and
+the key was read out in seconds. Here every mask passes through `ctBarrier`
+(`helpers/secure_memory.nim`), which stops the compiler from knowing that it
+is a mask.
 
 ---
 
@@ -361,11 +397,10 @@ reproduce byte for byte.
 - **No SIMD.** The product is scalar Karatsuba. A carry-less multiply
   instruction (`pclmulqdq` on x86, `pmull` on ARM) would speed the whole
   scheme up several times over, and is the obvious next step.
-- **No `material.nim` entry.** HQC is reachable from the default,
-  dynamic and single tiers, but not yet from the typed-material surface,
-  which currently covers X25519, ML-KEM, Frodo, BIKE and McEliece.
 - **No liboqs runtime cross-check.** HQC is checked against the published
-  vectors, not against a running liboqs, because the liboqs build used
-  elsewhere in this repository predates this HQC revision.
-- **Key generation timing varies.** See section 9. It matches the
-  reference implementation, and it is confined to key generation.
+  vectors, not against a running liboqs, because the liboqs copies in
+  this workspace predate this HQC version.
+- **Thrown-away draws show in the time.** See section 9. How many draws the
+  key sampler rejected is visible, during key generation and (since the key
+  is one seed) during decapsulation too. It is the same number every time for
+  one key and says nothing about which positions were kept.

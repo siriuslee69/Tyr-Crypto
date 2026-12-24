@@ -12,20 +12,26 @@
 ##
 ##   1. syndromes   2*delta numbers, all zero when nothing is damaged
 ##   2. sigma       a polynomial whose roots mark the damaged positions
-##   3. roots       found with the additive FFT, all 256 at once
+##   3. positions   try every message position and see whether sigma is 0 there
 ##
-## Reference: [HQC-20250822] Reed-Solomon decoding; ported from the
+## Only the message half of the codeword is searched. The check bytes were needed
+## to find the damage; whether they are damaged themselves does not matter, since
+## nobody reads them afterwards.
+##
+##   codeword = [ check bytes, n1 - k ][ message bytes, k ]
+##                                       ^ position n1 - k + i  <->  alpha^(n1-k+i)
+##
+## Reference: [HQC-20261012] Reed-Solomon decoding; ported from the
 ## reference implementation's `reed_solomon.c`, following Lin and
 ## Costello, "Error Control Coding", chapter 6.
 
 import runePragmas
 import ./params
 import ./gf
-import ./fft
 import ./masks
 import ./util
 
-## Reference: [HQC-20250822] Reed-Solomon syndrome computation; evaluation at the code roots for `computeSyndromes`; pitfall: alpha^((i+1)*j) replaces the reference implementation's precomputed table, and the two were checked equal for all three parameter sets.
+## Reference: [HQC-20261012] Reed-Solomon syndrome computation; evaluation at the code roots for `computeSyndromes`; pitfall: alpha^((i+1)*j) replaces the reference implementation's precomputed table, and the two were checked equal for all three parameter sets.
 proc computeSyndromes*(S: var openArray[uint16], cdw: openArray[byte],
     p: HqcParams) {.role: {parser}, raises: [].} =
   ## S/cdw/p: 2*delta syndromes, the received codeword, the parameter set.
@@ -55,11 +61,10 @@ proc computeSyndromes*(S: var openArray[uint16], cdw: openArray[byte],
     S[i] = S[i] xor uint16(cdw[0])
     i = i + 1
 
-## Reference: [HQC-20250822] Reed-Solomon error locator; Berlekamp's algorithm for `computeElp`; pitfall: every update is masked rather than branched, so the running time says nothing about how much damage there was.
+## Reference: [HQC-20261012] Reed-Solomon error locator; Berlekamp's algorithm for `computeElp`; pitfall: every update is masked rather than branched, so the running time says nothing about how much damage there was.
 proc computeElp*(sigma: var openArray[uint16], S: openArray[uint16],
-    p: HqcParams): uint16 {.role: {math}, raises: [].} =
+    p: HqcParams) {.role: {math}, raises: [].} =
   ## sigma/S/p: the error locator polynomial, the syndromes, the parameters.
-  ## Return the degree of sigma, which is how many bytes are damaged.
   ##
   ## Berlekamp's algorithm builds sigma one syndrome at a time. At each
   ## step it measures the "discrepancy" - how far the current guess is
@@ -125,15 +130,32 @@ proc computeElp*(sigma: var openArray[uint16], S: openArray[uint16],
     mu = mu + 1
   hqcWipeU16(sigmaCopy)
   hqcWipeU16(xSigmaP)
-  result = degSigma
 
-## Reference: [HQC-20250822] Reed-Solomon root finding; FFT-based root search for `computeRoots`; pitfall: the FFT modifies its input, so sigma must be handed over on a scratch copy.
-proc computeRoots*(E: var openArray[byte], sigma: openArray[uint16],
-    p: HqcParams) {.role: {math}, raises: [].} =
-  ## E/sigma/p: 256 damage flags, the error locator, the parameter set.
-  ## Mark every codeword position whose locator value is a root of sigma.
+## Reference: [HQC-20261012] Reed-Solomon root finding; evaluation at the inverse of one message position for `evalAtPosition`; pitfall: the table index depends on the position and the loop counter only, never on a coefficient.
+proc evalAtPosition*(A: openArray[uint16], i: int, p: HqcParams): uint16
+    {.role: {math}, raises: [].} =
+  ## A/i/p: a polynomial with delta + 1 coefficients, which message byte,
+  ## the parameter set.
+  ## Its value at 1/beta, where beta = alpha^(n1 - k + i) stands for that
+  ## byte's place in the codeword:
+  ##
+  ##   A[0] + A[1]*beta^-1 + A[2]*beta^-2 + ... + A[delta]*beta^-delta
   var
-    w = default(array[fftFull, uint16])
-  fftEvaluate(w, sigma, p.delta + 1, p)
-  fftRetrieveErrorPoly(E, w)
-  hqcWipeU16(w)
+    back: int = hqcGfMulOrder - (p.n1 - p.messageBytes + i)
+      ## beta^-1 = alpha^back
+    j: int = 1
+  result = A[0]
+  while j <= p.delta:
+    result = result xor gfMul(A[j], gfExp[(back * j) mod hqcGfMulOrder])
+    j = j + 1
+
+## Reference: [HQC-20261012] Reed-Solomon root finding; Chien search over the message bytes for `computeErrorPositions`; pitfall: every message position is evaluated, whether or not enough errors were already found.
+proc computeErrorPositions*(E: var openArray[uint16], sigma: openArray[uint16],
+    p: HqcParams) {.role: {math}, raises: [].} =
+  ## E/sigma/p: one mask per message byte, the error locator, the parameters.
+  ## E[i] becomes all ones when message byte i is damaged, else zero.
+  var
+    i: int = 0
+  while i < p.messageBytes:
+    E[i] = not maskNonZero16(evalAtPosition(sigma, i, p))
+    i = i + 1

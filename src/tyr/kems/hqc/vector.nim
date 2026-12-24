@@ -4,8 +4,8 @@
 ##
 ## Why this is fiddly
 ## ------------------
-## HQC needs bit strings with an exact number of 1-bits - 66 of them out
-## of 17669, say. Picking 66 positions at random is easy; picking them
+## HQC needs bit strings with an exact number of 1-bits - 67 of them out
+## of 17669, say. Picking 67 positions at random is easy; picking them
 ## without bias, without repeats, and without letting the running time
 ## reveal which ones were picked is not.
 ##
@@ -39,7 +39,7 @@
 ## That is w*n/64 comparisons instead of w stores, and it leaves no trace
 ## in the memory access pattern.
 ##
-## Reference: [HQC-20250822] fixed-weight vector sampling; ported from the
+## Reference: [HQC-20261012] fixed-weight vector sampling; ported from the
 ## reference implementation's `vector.c`. The encryption sampler is
 ## Algorithm 5 of https://eprint.iacr.org/2021/1631.
 
@@ -50,7 +50,7 @@ import ./masks
 import ./symmetric
 import ./util
 
-## Reference: [HQC-20250822] uniform sampling below n; Barrett reduction for `barrettReduce`; pitfall: the precomputed multiplier belongs to one parameter set, so it must come from the same record as n.
+## Reference: [HQC-20261012] uniform sampling below n; Barrett reduction for `barrettReduce`; pitfall: the precomputed multiplier belongs to one parameter set, so it must come from the same record as n.
 proc barrettReduce(x: uint32, p: HqcParams): uint32
     {.role: {math}, raises: [].} =
   ## x/p: the value to reduce and the parameter set.
@@ -67,10 +67,10 @@ proc barrettReduce(x: uint32, p: HqcParams): uint32
   q = (uint64(x) * p.barrettMu) shr 32
   r = x - uint32(q * uint64(p.n))
   reduceFlag = ((r - uint32(p.n)) shr 31) xor 1'u32
-  mask = 0'u32 - reduceFlag
+  mask = maskOfBit32(reduceFlag)
   result = r - (mask and uint32(p.n))
 
-## Reference: [HQC-20250822] GenerateRandomSupport for key generation; unbiased rejection sampling for `generateRandomSupportKey`; pitfall: the loop length depends on the draws, which is accepted here and only here.
+## Reference: [HQC-20261012] GenerateRandomSupport for key generation; unbiased rejection sampling for `generateRandomSupportKey`; pitfall: the loop length depends on the draws, which is accepted here and only here.
 proc generateRandomSupportKey(S: var openArray[uint32], X: var HqcXof,
     weight: int, p: HqcParams) {.role: {dataFetcher}, raises: [].} =
   ## S/X/weight/p: the chosen positions, the random stream, how many are
@@ -79,10 +79,12 @@ proc generateRandomSupportKey(S: var openArray[uint32], X: var HqcXof,
   ## Draw a 24-bit number, throw it away if it is large enough to bias
   ## the remainder, fold the rest down to the range 0..n-1, and keep it
   ## if it is new. Repeat until `weight` positions have been collected.
+  ## Every draw is compared with ALL positions so far; how many draws were
+  ## thrown away is the only thing the time shows.
   var
     randBytes = default(array[3, byte])
     candidate: uint32 = 0
-    available: bool = false
+    accept: uint32 = 0
     i: int = 0
     j: int = 0
   i = 0
@@ -90,21 +92,16 @@ proc generateRandomSupportKey(S: var openArray[uint32], X: var HqcXof,
     xofBytes(X, randBytes, 0, 3)
     candidate = uint32(randBytes[0]) or (uint32(randBytes[1]) shl 8) or
       (uint32(randBytes[2]) shl 16)
-    if candidate >= p.rejectThreshold:
-      continue
+    accept = maskLess32(candidate, p.rejectThreshold)
     candidate = barrettReduce(candidate, p)
-    available = true
     j = 0
     while j < i:
-      if candidate == S[j]:
-        available = false
-        break
+      accept = accept and not maskEqual32(candidate, S[j])
       j = j + 1
-    if available:
-      S[i] = candidate
-      i = i + 1
+    S[i] = candidate
+    i = i + int(accept and 1'u32)
 
-## Reference: [HQC-20250822] GenerateRandomSupport for encryption, Algorithm 5 of eprint 2021/1631; fixed-cost sampling for `generateRandomSupportEnc`; pitfall: the repair pass must run from the second-to-last position downwards, never upwards.
+## Reference: [HQC-20261012] GenerateRandomSupport for encryption, Algorithm 5 of eprint 2021/1631; fixed-cost sampling for `generateRandomSupportEnc`; pitfall: the repair pass must run from the second-to-last position downwards, never upwards.
 proc generateRandomSupportEnc(S: var openArray[uint32], X: var HqcXof,
     weight: int, p: HqcParams) {.role: {dataFetcher}, raises: [].} =
   ## S/X/weight/p: the chosen positions, the random stream, how many are
@@ -142,13 +139,13 @@ proc generateRandomSupportEnc(S: var openArray[uint32], X: var HqcXof,
     while j < weight:
       found = found or (maskEqual32(S[j], S[i]) and 1'u32)
       j = j + 1
-    mask = 0'u32 - found
+    mask = maskOfBit32(found)
     S[i] = (mask and uint32(i)) xor ((not mask) and S[i])
     i = i - 1
   hqcWipeBytes(randBytes)
   hqcWipeU32(randU32)
 
-## Reference: [HQC-20250822] support-to-vector conversion; branch-free bit placement for `writeSupportToVector`; pitfall: the destination is ORed into, so it must start out zero.
+## Reference: [HQC-20261012] support-to-vector conversion; branch-free bit placement for `writeSupportToVector`; pitfall: the destination is ORed into, so it must start out zero.
 proc writeSupportToVector(V: var HqcVec, S: openArray[uint32], weight: int,
     p: HqcParams) {.role: {truthBuilder}, raises: [].} =
   ## V/S/weight/p: the bit string to fill, the chosen positions, how many,
@@ -180,7 +177,7 @@ proc writeSupportToVector(V: var HqcVec, S: openArray[uint32], weight: int,
   hqcWipeWords(bitTab)
   hqcWipeU32(indexTab)
 
-## Reference: [HQC-20250822] fixed-weight sampling for key generation; unbiased sampler for `sampleFixedWeightKey`; pitfall: only key generation may use this sampler.
+## Reference: [HQC-20261012] fixed-weight sampling for key generation; unbiased sampler for `sampleFixedWeightKey`; pitfall: only key generation may use this sampler.
 proc sampleFixedWeightKey*(V: var HqcVec, X: var HqcXof, weight: int,
     p: HqcParams) {.role: {dataFetcher}, raises: [].} =
   ## V/X/weight/p: the bit string to fill, the random stream, how many
@@ -192,7 +189,7 @@ proc sampleFixedWeightKey*(V: var HqcVec, X: var HqcXof, weight: int,
   writeSupportToVector(V, support, weight, p)
   hqcWipeU32(support)
 
-## Reference: [HQC-20250822] fixed-weight sampling for encryption; fixed-cost sampler for `sampleFixedWeightEnc`; pitfall: only encryption may use this sampler.
+## Reference: [HQC-20261012] fixed-weight sampling for encryption; fixed-cost sampler for `sampleFixedWeightEnc`; pitfall: only encryption may use this sampler.
 proc sampleFixedWeightEnc*(V: var HqcVec, X: var HqcXof, weight: int,
     p: HqcParams) {.role: {dataFetcher}, raises: [].} =
   ## V/X/weight/p: the bit string to fill, the random stream, how many
@@ -206,7 +203,7 @@ proc sampleFixedWeightEnc*(V: var HqcVec, X: var HqcXof, weight: int,
   writeSupportToVector(V, support, weight, p)
   hqcWipeU32(support)
 
-## Reference: [HQC-20250822] uniform vector generation; public-key expansion for `vecSetRandom`; pitfall: the bits above n must be cleared, or the public key stops round-tripping.
+## Reference: [HQC-20261012] uniform vector generation; public-key expansion for `vecSetRandom`; pitfall: the bits above n must be cleared, or the public key stops round-tripping.
 proc vecSetRandom*(V: var HqcVec, X: var HqcXof, p: HqcParams)
     {.role: {dataFetcher}, raises: [].} =
   ## V/X/p: the bit string to fill, the random stream, the parameter set.

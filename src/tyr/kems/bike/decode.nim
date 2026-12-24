@@ -5,6 +5,7 @@
 import ./params
 import ./types
 import ./util
+import ../../helpers/secure_memory
 import ./gf2x
 import ../../helpers/otter_support
 
@@ -70,7 +71,7 @@ proc rotrSmall(outS: var BikeSyndrome, inS: BikeSyndrome, bits: int) =
     i: int = 0
     lowPart: uint64 = 0
     highPart: uint64 = 0
-  mask = 0'u64 - uint64(ord(bits != 0))
+  mask = not secureCmpeq64Mask(uint64(bits), 0'u64)
   highShift = int(uint64(64 - bits) and mask)
   i = 0
   while i < bikeRQWords:
@@ -127,7 +128,7 @@ proc bitSliceFullSubtractPort*(U: var BikeUpc, vIn: int) =
   while j < bikeSlices:
     # The threshold is syndrome-derived (secret), so expand its bits into
     # masks without branching on them.
-    lsbMask = 0'u64 - uint64(v and 1)
+    lsbMask = ctBarrier(0'u64 - uint64(v and 1))
     v = v shr 1
     i = 0
     when defined(sse2) or defined(neon) or defined(arm64) or defined(aarch64):

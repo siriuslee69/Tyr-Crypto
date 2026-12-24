@@ -13,18 +13,20 @@
 ## Multiplying them is polynomial multiplication followed by a division
 ## remainder, taken against one fixed polynomial:
 ##
-##   modulus = x^8 + x^4 + x^3 + x^2 + 1     (written 0x11D)
+##   modulus = x^8 + x^4 + x^3 + x + 1     (written 0x11B, the field of AES)
 ##
 ## That remainder step is what keeps every product inside one byte.
 ##
 ## Powers of alpha
 ## ---------------
-## `alpha` is the element 2 (the polynomial `x`). Multiplying by it
+## `alpha` is the element 3 (the polynomial `x + 1`; the element 2 would not
+## do, it returns to 1 after only 51 steps in this field). Multiplying by it
 ## repeatedly walks through every non-zero byte exactly once before
 ## returning to 1, which is why 255 powers cover the whole field:
 ##
-##   alpha^0 = 1, alpha^1 = 2, alpha^2 = 4, ... alpha^7 = 128,
-##   alpha^8 = 29  <- 256 does not fit in a byte, so the modulus is applied
+##   alpha^0 = 1, alpha^1 = 3, alpha^2 = 5, alpha^3 = 15, alpha^4 = 17, ...
+##   alpha^7 = 255, alpha^8 = 26  <- 3 * 255 does not fit in a byte, so the
+##                                    modulus is applied
 ##
 ## `gfExp` lists those powers and `gfLog` reverses the list. Both are
 ## worked out while compiling, from the recurrence above, so there are no
@@ -36,19 +38,20 @@
 ## by bit with masks instead, which is slower than a lookup and is the
 ## point: a cache-timing observer learns nothing about the operands.
 ##
-## Reference: [HQC-20250822] GF(2^8) arithmetic used by the Reed-Solomon
+## Reference: [HQC-20261012] GF(2^8) arithmetic used by the Reed-Solomon
 ## code; ported from the reference implementation's `gf.c`, which in turn
 ## follows algorithm `mul1` of https://hal.inria.fr/inria-00188261v4.
 
 import runePragmas
+import ./masks
 import ./params
 
-## Reference: [HQC-20250822] GF(2^8) definition; table construction for `buildGfExp`; pitfall: entries 255..257 repeat the start of the cycle and are needed by the multiply.
+## Reference: [HQC-20261012] GF(2^8) definition; table construction for `buildGfExp`; pitfall: entries 255..257 repeat the start of the cycle and are needed by the multiply.
 proc buildGfExp(): array[258, uint16] {.raises: [].} =
   ## Powers of alpha, worked out at compile time.
   ##
   ##   result[k] = alpha^k for k in 0..254
-  ##   result[255] = 1, result[256] = 2, result[257] = 4
+  ##   result[255] = 1, result[256] = 3, result[257] = 5
   ##
   ## The last three repeat the beginning of the cycle so callers that add
   ## two logarithms never have to reduce the sum first.
@@ -57,15 +60,15 @@ proc buildGfExp(): array[258, uint16] {.raises: [].} =
     i: int = 0
   while i < hqcGfMulOrder:
     result[i] = elt
-    elt = elt * 2'u16
+    elt = (elt shl 1) xor elt          ## times x, plus itself: times (x + 1)
     if elt >= (1'u16 shl hqcGfM):
       elt = elt xor uint16(hqcGfPoly)
     i = i + 1
   result[hqcGfMulOrder] = 1
-  result[hqcGfMulOrder + 1] = 2
-  result[hqcGfMulOrder + 2] = 4
+  result[hqcGfMulOrder + 1] = 3
+  result[hqcGfMulOrder + 2] = 5
 
-## Reference: [HQC-20250822] GF(2^8) definition; table construction for `buildGfLog`; pitfall: the logarithm of zero does not exist and is fixed at zero by convention.
+## Reference: [HQC-20261012] GF(2^8) definition; table construction for `buildGfLog`; pitfall: the logarithm of zero does not exist and is fixed at zero by convention.
 proc buildGfLog(E: array[258, uint16]): array[256, uint16] {.raises: [].} =
   ## E: the exponent table.
   ## The reverse of `buildGfExp`: which power of alpha a byte is.
@@ -82,15 +85,15 @@ const
   gfLog* = buildGfLog(gfExp)
     ## gfLog[b] is the k with alpha^k = b. gfLog[0] is 0 by convention.
 
-  gfReductionTaps: array[3, int] = [4, 3, 2]
-    ## 0x11D is 0b1_0001_1101, so bits 8, 4, 3, 2 and 0 are set. Bit 8 is
+  gfReductionTaps: array[3, int] = [4, 3, 1]
+    ## 0x11B is 0b1_0001_1011, so bits 8, 4, 3, 1 and 0 are set. Bit 8 is
     ## removed by the shift and bit 0 by the first exclusive-or, leaving
     ## these three positions to fold the overflow back into.
 
-## Reference: [HQC-20250822] GF(2^8) reduction; remainder step for `gfReduce`; pitfall: two rounds are needed because a product of two degree-7 values reaches degree 14.
+## Reference: [HQC-20261012] GF(2^8) reduction; remainder step for `gfReduce`; pitfall: two rounds are needed because a product of two degree-7 values reaches degree 14.
 proc gfReduce*(x: uint16): uint16 {.role: {math}, raises: [].} =
   ## x: a polynomial of degree 14 or less.
-  ## Take the remainder modulo 0x11D, leaving a polynomial of degree 7
+  ## Take the remainder modulo 0x11B, leaving a polynomial of degree 7
   ## or less - that is, a value that fits in one byte.
   var
     t: uint16 = x
@@ -116,7 +119,7 @@ proc gfReduce*(x: uint16): uint16 {.role: {math}, raises: [].} =
     round = round + 1
   result = t
 
-## Reference: [HQC-20250822] GF(2^8) multiplication; carry-less product for `gfCarrylessMul`; pitfall: the two-bit window table must be selected with masks, never with an index, or the timing leaks the operand.
+## Reference: [HQC-20261012] GF(2^8) multiplication; carry-less product for `gfCarrylessMul`; pitfall: the two-bit window table must be selected with masks, never with an index, or the timing leaks the operand.
 proc gfCarrylessMul(a, b: uint16): uint16 {.role: {math}, raises: [].} =
   ## a/b: two bytes read as polynomials.
   ## Multiply without ever carrying, giving a polynomial of degree 14 or
@@ -131,7 +134,6 @@ proc gfCarrylessMul(a, b: uint16): uint16 {.role: {math}, raises: [].} =
     lo: uint16 = 0
     hi: uint16 = 0
     window: uint16 = 0
-    diff: uint32 = 0
     mask: uint16 = 0
     i: int = 0
     j: int = 0
@@ -143,8 +145,7 @@ proc gfCarrylessMul(a, b: uint16): uint16 {.role: {math}, raises: [].} =
   g = 0
   j = 0
   while j < 4:
-    diff = uint32(window) - uint32(j)
-    g = g xor (u[j] and uint16((0'u32 - (1'u32 - ((diff or (0'u32 - diff)) shr 31))) and 0xffff'u32))
+    g = g xor (u[j] and maskEqual16(uint32(window), uint32(j)))
     j = j + 1
   lo = g
   hi = 0
@@ -154,26 +155,25 @@ proc gfCarrylessMul(a, b: uint16): uint16 {.role: {math}, raises: [].} =
     window = (a shr i) and 3'u16
     j = 0
     while j < 4:
-      diff = uint32(window) - uint32(j)
-      g = g xor (u[j] and uint16((0'u32 - (1'u32 - ((diff or (0'u32 - diff)) shr 31))) and 0xffff'u32))
+      g = g xor (u[j] and maskEqual16(uint32(window), uint32(j)))
       j = j + 1
     lo = lo xor (g shl i)
     hi = hi xor (g shr (8 - i))
     i = i + 2
   ## The top bit of `b` was masked out of `u` above, so add its
   ## contribution back in here.
-  mask = 0'u16 - ((b shr 7) and 1'u16)
+  mask = uint16(maskOfBit32(uint32(b shr 7)) and 0xffff'u32)
   lo = lo xor ((a shl 7) and mask)
   hi = hi xor ((a shr 1) and mask)
   result = (lo and 0xff'u16) xor ((hi and 0xff'u16) shl 8)
 
-## Reference: [HQC-20250822] GF(2^8) multiplication; field product for `gfMul`; pitfall: must stay free of secret-dependent table lookups and branches.
+## Reference: [HQC-20261012] GF(2^8) multiplication; field product for `gfMul`; pitfall: must stay free of secret-dependent table lookups and branches.
 proc gfMul*(a, b: uint16): uint16 {.role: {math}, raises: [].} =
   ## a/b: two field elements.
   ## Their product in GF(2^8), in constant time.
   result = gfReduce(gfCarrylessMul(a and 0xff'u16, b and 0xff'u16))
 
-## Reference: [HQC-20250822] GF(2^8) squaring; bit spreading for `gfSquare`; pitfall: squaring spreads bit i to position 2i because cross terms cancel in characteristic two.
+## Reference: [HQC-20261012] GF(2^8) squaring; bit spreading for `gfSquare`; pitfall: squaring spreads bit i to position 2i because cross terms cancel in characteristic two.
 proc gfSquare*(a: uint16): uint16 {.role: {math}, raises: [].} =
   ## a: a field element.
   ## Its square. In this field squaring only moves bits apart:
@@ -191,7 +191,7 @@ proc gfSquare*(a: uint16): uint16 {.role: {math}, raises: [].} =
     i = i + 1
   result = gfReduce(uint16(s and 0xffff'u32))
 
-## Reference: [HQC-20250822] GF(2^8) inversion; addition chain for `gfInverse`; pitfall: the inverse of zero is defined as zero here, matching the reference implementation.
+## Reference: [HQC-20261012] GF(2^8) inversion; addition chain for `gfInverse`; pitfall: the inverse of zero is defined as zero here, matching the reference implementation.
 proc gfInverse*(a: uint16): uint16 {.role: {math}, raises: [].} =
   ## a: a field element.
   ## Its multiplicative inverse, which is a^254 because a^255 = 1.

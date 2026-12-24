@@ -19,12 +19,20 @@
 ## Each of the eight message bits switches one fixed striped pattern on
 ## or off, and the codeword is all the switched-on stripes combined:
 ##
-##   bit 0  ->  1010 1010 1010 ...   alternating every 1
-##   bit 1  ->  1100 1100 1100 ...   alternating every 2
-##   bit 2  ->  1111 0000 1111 ...   alternating every 4
+##   bit 0  ->  0101 0101 0101 0101 ...   changes at every place
+##   bit 1  ->  0011 0011 0011 0011 ...   changes every 2 places
+##   bit 2  ->  0000 1111 0000 1111 ...   changes every 4
+##   bit 3  ->  0000 0000 1111 1111 ...   changes every 8
 ##   ...
-##   bit 6  ->  first half ones, second half zeros
+##   bit 6  ->  first half zeros, second half ones
 ##   bit 7  ->  all ones
+##
+## The stripes above are read with the HIGHEST bit of each byte first, the order
+## the 2026-10-12 specification fixed. Place j of a stripe is therefore bit
+## `j xor 7` of the lane it lives in:
+##
+##   place   0 1 2 3 4 5 6 7 |  8  9 10 ...
+##   bit     7 6 5 4 3 2 1 0 | 15 14 13 ...
 ##
 ## Two different bytes always differ in at least 64 of the 128 positions,
 ## which is why so much noise can be tolerated.
@@ -36,7 +44,7 @@
 ## the received bits agree with each one. The pattern with the largest
 ## reading wins, and its sign supplies the eighth bit.
 ##
-## Reference: [HQC-20250822] duplicated Reed-Muller code RM(1,7); ported
+## Reference: [HQC-20261012] duplicated Reed-Muller code RM(1,7); ported
 ## from the reference implementation's `reed_muller.c`, decoding after
 ## MacWilliams and Sloane, "The Theory of Error-Correcting Codes".
 
@@ -56,7 +64,7 @@ type
   ## the repeated copies can be added up without overflowing.
   RmExpanded = array[rmCodewordBits, int32]
 
-## Reference: [HQC-20250822] Reed-Muller encoding; single codeword construction for `rmEncodeByte`; pitfall: the four lanes are written out of order on purpose, because each is one exclusive-or away from the last.
+## Reference: [HQC-20261012] Reed-Muller encoding; single codeword construction for `rmEncodeByte`; pitfall: the four lanes are written out of order on purpose, because each is one exclusive-or away from the last.
 proc rmEncodeByte(W: var array[rmLanesPerCodeword, uint32], msg: byte)
     {.role: {encryptor}, raises: [].} =
   ## W/msg: the four 32-bit lanes of one codeword, and the byte to encode.
@@ -66,21 +74,21 @@ proc rmEncodeByte(W: var array[rmLanesPerCodeword, uint32], msg: byte)
   ## the lanes apart, and bit 7 flips everything.
   var
     lane: uint32 = 0
-  lane = 0'u32 - (uint32(msg shr 7) and 1'u32)
-  lane = lane xor ((0'u32 - (uint32(msg shr 0) and 1'u32)) and 0xaaaaaaaa'u32)
-  lane = lane xor ((0'u32 - (uint32(msg shr 1) and 1'u32)) and 0xcccccccc'u32)
-  lane = lane xor ((0'u32 - (uint32(msg shr 2) and 1'u32)) and 0xf0f0f0f0'u32)
-  lane = lane xor ((0'u32 - (uint32(msg shr 3) and 1'u32)) and 0xff00ff00'u32)
-  lane = lane xor ((0'u32 - (uint32(msg shr 4) and 1'u32)) and 0xffff0000'u32)
+  lane = maskOfBit32(uint32(msg shr 7))
+  lane = lane xor (maskOfBit32(uint32(msg shr 0)) and 0x55555555'u32)
+  lane = lane xor (maskOfBit32(uint32(msg shr 1)) and 0x33333333'u32)
+  lane = lane xor (maskOfBit32(uint32(msg shr 2)) and 0x0f0f0f0f'u32)
+  lane = lane xor (maskOfBit32(uint32(msg shr 3)) and 0xff00ff00'u32)
+  lane = lane xor (maskOfBit32(uint32(msg shr 4)) and 0xffff0000'u32)
   W[0] = lane
-  lane = lane xor (0'u32 - (uint32(msg shr 5) and 1'u32))
+  lane = lane xor maskOfBit32(uint32(msg shr 5))
   W[1] = lane
-  lane = lane xor (0'u32 - (uint32(msg shr 6) and 1'u32))
+  lane = lane xor maskOfBit32(uint32(msg shr 6))
   W[3] = lane
-  lane = lane xor (0'u32 - (uint32(msg shr 5) and 1'u32))
+  lane = lane xor maskOfBit32(uint32(msg shr 5))
   W[2] = lane
 
-## Reference: [HQC-20250822] Reed-Muller decoding; fast Hadamard transform for `hadamard`; pitfall: seven passes with the buffers swapped each time leave the answer in `dst`.
+## Reference: [HQC-20261012] Reed-Muller decoding; fast Hadamard transform for `hadamard`; pitfall: seven passes with the buffers swapped each time leave the answer in `dst`.
 proc hadamard(src: var RmExpanded, dst: var RmExpanded)
     {.role: {math}, raises: [].} =
   ## src/dst: the expanded codeword (destroyed) and the transform.
@@ -105,19 +113,20 @@ proc hadamard(src: var RmExpanded, dst: var RmExpanded)
     pass = pass + 1
   dst = a
 
-## Reference: [HQC-20250822] Reed-Muller decoding; one 32-bit lane of the copy sum for `addLaneBits`; pitfall: the first copy overwrites, later copies add.
+## Reference: [HQC-20261012] Reed-Muller decoding; one 32-bit lane of the copy sum for `addLaneBits`; pitfall: the first copy overwrites, later copies add.
 proc addLaneBits(dst: var RmExpanded, o: int, lane: uint32, first: bool)
     {.inline, role: {parser}, raises: [].} =
   ## dst/o: the widened sum and where these 32 entries start.
-  ## lane: 32 received bits. first: true for the first copy (overwrite).
+  ## lane: 32 received bits, highest bit of each byte first.
+  ## first: true for the first copy (overwrite).
   var
     bit: int = 0
     keep: int32 = (if first: 0'i32 else: 1'i32)
   while bit < 32:
-    dst[o + bit] = dst[o + bit] * keep + int32((lane shr bit) and 1'u32)
+    dst[o + bit] = dst[o + bit] * keep + int32((lane shr (bit xor 7)) and 1'u32)
     bit = bit + 1
 
-## Reference: [HQC-20250822] Reed-Muller decoding; copy accumulation for `expandAndSum`; pitfall: the copies are added as 0/1 rather than -1/+1, which shifts the first transform entry and is corrected afterwards.
+## Reference: [HQC-20261012] Reed-Muller decoding; copy accumulation for `expandAndSum`; pitfall: the copies are added as 0/1 rather than -1/+1, which shifts the first transform entry and is corrected afterwards.
 proc expandAndSum(dst: var RmExpanded, V: openArray[uint64], base, multiplicity: int)
     {.role: {parser}, raises: [].} =
   ## dst/V/base/multiplicity: the widened sum, the received bit string,
@@ -136,7 +145,7 @@ proc expandAndSum(dst: var RmExpanded, V: openArray[uint64], base, multiplicity:
       part = part + 1
     copyIdx = copyIdx + 1
 
-## Reference: [HQC-20250822] Reed-Muller decoding; peak selection for `findPeak`; pitfall: every comparison is masked, and ties must keep the lowest position.
+## Reference: [HQC-20261012] Reed-Muller decoding; peak selection for `findPeak`; pitfall: every comparison is masked, and ties must keep the lowest position.
 proc findPeak(T: RmExpanded): byte {.role: {parser}, raises: [].} =
   ## T: the Hadamard transform of one received codeword.
   ## Return the message byte: the position of the largest reading, plus
@@ -157,19 +166,19 @@ proc findPeak(T: RmExpanded): byte {.role: {parser}, raises: [].} =
   i = 0
   while i < rmCodewordBits:
     t = T[i]
-    signMask = cast[int32](0'u32 - (cast[uint32](t) shr 31))
+    signMask = cast[int32](maskOfBit32(cast[uint32](t) shr 31))
     absolute = ((not signMask) and t) or (signMask and (0'i32 - t))
     gtMask = cast[int32](maskLess32(cast[uint32](peakAbs), cast[uint32](absolute)))
     peakValue = (t and gtMask) or (peakValue and not gtMask)
     peakPos = (int32(i) and gtMask) or (peakPos and not gtMask)
     peakAbs = (absolute and gtMask) or (peakAbs and not gtMask)
     i = i + 1
-  signMask = cast[int32](0'u32 - (cast[uint32](peakValue) shr 31))
+  signMask = cast[int32](maskOfBit32(cast[uint32](peakValue) shr 31))
   gtMask = (not signMask) and cast[int32](maskNonZero32(cast[uint32](peakValue)))
   peakPos = peakPos or (128'i32 and gtMask)
   result = byte(peakPos and 0xff'i32)
 
-## Reference: [HQC-20250822] duplicated Reed-Muller encoding; message expansion for `reedMullerEncode`; pitfall: the repeats are identical copies, not independent encodings.
+## Reference: [HQC-20261012] duplicated Reed-Muller encoding; message expansion for `reedMullerEncode`; pitfall: the repeats are identical copies, not independent encodings.
 proc reedMullerEncode*(cdw: var HqcVec, msg: openArray[byte], p: HqcParams)
     {.role: {encryptor}, raises: [].} =
   ## cdw/msg/p: the n1n2-bit codeword, the n1 message bytes, the parameters.
@@ -193,7 +202,7 @@ proc reedMullerEncode*(cdw: var HqcVec, msg: openArray[byte], p: HqcParams)
       copyIdx = copyIdx + 1
     i = i + 1
 
-## Reference: [HQC-20250822] duplicated Reed-Muller decoding; transform decoding for `reedMullerDecode`; pitfall: the first transform entry carries a fixed offset that must be removed before the peak search.
+## Reference: [HQC-20261012] duplicated Reed-Muller decoding; transform decoding for `reedMullerDecode`; pitfall: the first transform entry carries a fixed offset that must be removed before the peak search.
 proc reedMullerDecode*(msg: var openArray[byte], cdw: HqcVec, p: HqcParams)
     {.role: {decryptor}, raises: [].} =
   ## msg/cdw/p: the n1 recovered bytes, the received bit string, the parameters.

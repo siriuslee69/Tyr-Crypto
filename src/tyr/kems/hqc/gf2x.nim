@@ -41,10 +41,11 @@
 ##   +--------+--------+----------+------+------+---------------------+
 ##   0       2n       4n         6n     7n     8n
 ##
-## Reference: [HQC-20250822] polynomial multiplication modulo x^n - 1;
+## Reference: [HQC-20261012] polynomial multiplication modulo x^n - 1;
 ## ported from the reference implementation's `gf2x.c`.
 
 import runePragmas
+import ../../helpers/secure_memory
 import ./params
 import ./types
 
@@ -57,7 +58,7 @@ const
   scratchSlackWords = 64
     ## A little headroom so no rounding at a recursion boundary can bite.
 
-## Reference: [HQC-20250822] polynomial multiplication; scratch sizing for `newHqcMulScratch`; pitfall: the buffer holds the operands and the product as well as the recursion scratch.
+## Reference: [HQC-20261012] polynomial multiplication; scratch sizing for `newHqcMulScratch`; pitfall: the buffer holds the operands and the product as well as the recursion scratch.
 proc newHqcMulScratch*(p: HqcParams): seq[uint64] {.role: {helper}, raises: [].} =
   ## p: the parameter set.
   ## One reusable work area for `vecMul`, laid out as
@@ -69,7 +70,7 @@ proc newHqcMulScratch*(p: HqcParams): seq[uint64] {.role: {helper}, raises: [].}
   result = newSeq[uint64](4 * p.vecNWords +
     scratchWordsPerWord * p.vecNWords + scratchSlackWords)
 
-## Reference: [HQC-20250822] polynomial multiplication; one masked shifted row for `xorShiftedRow`; pitfall: bit 0 has no carry word, every other bit spills into the next word.
+## Reference: [HQC-20261012] polynomial multiplication; one masked shifted row for `xorShiftedRow`; pitfall: bit 0 has no carry word, every other bit spills into the next word.
 proc xorShiftedRow(W: var seq[uint64], rOff, bOff, n, bit: int, mask: uint64)
     {.inline, raises: [].} =
   ## W: work area. rOff: where this row lands. bOff/n: operand b and its length.
@@ -88,7 +89,7 @@ proc xorShiftedRow(W: var seq[uint64], rOff, bOff, n, bit: int, mask: uint64)
     W[rOff + j + 1] = W[rOff + j + 1] xor ((W[bOff + j] shr (64 - bit)) and mask)
     j = j + 1
 
-## Reference: [HQC-20250822] polynomial multiplication; schoolbook product for `schoolbookMul`; pitfall: the destination range must not overlap either operand range.
+## Reference: [HQC-20261012] polynomial multiplication; schoolbook product for `schoolbookMul`; pitfall: the destination range must not overlap either operand range.
 proc schoolbookMul(W: var seq[uint64], rOff, aOff, bOff, n: int)
     {.role: {math}, raises: [].} =
   ## W/rOff/aOff/bOff/n: the work area, where the 2n-word product goes,
@@ -111,11 +112,10 @@ proc schoolbookMul(W: var seq[uint64], rOff, aOff, bOff, n: int)
     ai = W[aOff + i]
     bit = 0
     while bit < 64:
-      mask = 0'u64 - ((ai shr bit) and 1'u64)
+      mask = ctBarrier(0'u64 - ((ai shr bit) and 1'u64))
       xorShiftedRow(W, rOff + i, bOff, n, bit, mask)
       bit = bit + 1
     i = i + 1
 
-## Reference: [HQC-20250822] polynomial multiplication; recursive split for `karatsubaMul`; pitfall: the child scratch starts past `ta` and `tb`, so a shorter offset silently corrupts the middle product.
 include "gf2x_karatsuba.nim"
 include "gf2x_reduce.nim"

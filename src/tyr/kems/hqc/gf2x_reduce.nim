@@ -1,3 +1,4 @@
+## Reference: [HQC-20261012] polynomial multiplication; folding for `reduceModXnMinus1`; pitfall: x^n equals 1, so the upper half is shifted down and exclusive-ored, and the spare bits of the last word must be cleared.
 proc reduceModXnMinus1(dst: var HqcVec, W: seq[uint64], rOff: int,
     p: HqcParams) {.role: {math}, raises: [].} =
   ## dst/W/rOff/p: the n-bit result, the work area, where the 2n-word
@@ -22,7 +23,7 @@ proc reduceModXnMinus1(dst: var HqcVec, W: seq[uint64], rOff: int,
   dst[p.vecNWords - 1] = dst[p.vecNWords - 1] and
     ((1'u64 shl lowBits) - 1'u64)
 
-## Reference: [HQC-20250822] polynomial multiplication modulo x^n - 1; public product for `vecMul`; pitfall: the scratch must belong to this call alone, because the recursion writes all over it.
+## Reference: [HQC-20261012] polynomial multiplication modulo x^n - 1; public product for `vecMul`; pitfall: the scratch must belong to this call alone, because the recursion writes all over it.
 proc vecMul*(dst: var HqcVec, A, B: HqcVec, p: HqcParams, W: var seq[uint64])
     {.role: {math}, raises: [].} =
   ## dst/A/B/p/W: the n-bit product, the two n-bit operands, the parameter

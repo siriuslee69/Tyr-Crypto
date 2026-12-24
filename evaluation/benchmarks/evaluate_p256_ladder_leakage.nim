@@ -21,22 +21,28 @@
 ##   nim c -r -d:release evaluation/benchmarks/evaluate_p256_ladder_leakage.nim
 ##
 ## Measured 2026-12-24 (desktop, GCC, -d:release), median of 60 runs:
-##   256 bits 1.487 ms, 240 bits 1.407 ms, 128 bits 0.802 ms  -> leaks.
+##
+##   scalar bits   bigint ladder (before)   fixed-width curve.nim (now)
+##   -----------   ----------------------   ---------------------------
+##   256           1.513 ms                 0.32 ms
+##   240           1.412 ms                 0.32 ms
+##   128           0.814 ms                 0.32 ms
+##
 ## A fixed ladder prints the same median (within noise) on every line.
+## `evaluate_secret_branches.nim` checks the same promise without a clock.
 
 import std/[monotimes, times, algorithm, strformat]
 import runePragmas
-import tyr/helpers/bigint
 import tyr/signatures/ecdsa_p256
 
 const
   runsPerSize: int = 60
   sizes: array[7, int] = [256, 252, 248, 240, 224, 192, 128]
 
-proc scalarOfBits(b: int, salt: int): BigInt {.role: helper.} =
+proc scalarOfBits(b: int, salt: int): P256Scalar {.role: helper.} =
   ## b: wanted bit length (top bit set). salt: varies the lower bits.
   var
-    A: array[32, byte] = default(array[32, byte])
+    A: P256Scalar = default(P256Scalar)
     i: int = 0
     top: int = 255 - (b - 1)
   while i < 32:
@@ -48,14 +54,14 @@ proc scalarOfBits(b: int, salt: int): BigInt {.role: helper.} =
     i = i + 1
   A[top div 8] = (A[top div 8] and byte(0xff shr (top mod 8))) or
     byte(0x80 shr (top mod 8))
-  result = bigFromBytesBe(A)
+  result = A
 
 proc medianNs(b: int): float {.role: other, testKind: tkBenchmark,
     covers: "p256PublicFromScalar".} =
   ## b: scalar bit length. Median time of one ladder, in nanoseconds.
   var
     T: seq[float] = @[]
-    d: BigInt = default(BigInt)
+    d: P256Scalar = default(P256Scalar)
     t0: MonoTime = default(MonoTime)
     r: int = 0
   while r < runsPerSize:

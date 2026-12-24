@@ -21,7 +21,7 @@
 ## back n1 bytes, a few of which are wrong; the Reed-Solomon step finds
 ## and repairs those few.
 ##
-## Reference: [HQC-20250822] concatenated code; ported from the reference
+## Reference: [HQC-20261012] concatenated code; ported from the reference
 ## implementation's `code.c`.
 
 import runePragmas
@@ -31,7 +31,7 @@ import ./reed_muller
 import ./reed_solomon
 import ./util
 
-## Reference: [HQC-20250822] concatenated encoding; two-stage encoding for `codeEncode`; pitfall: the Reed-Solomon stage must run first, because the Reed-Muller stage expands its output.
+## Reference: [HQC-20261012] concatenated encoding; two-stage encoding for `codeEncode`; pitfall: the Reed-Solomon stage must run first, because the Reed-Muller stage expands its output.
 proc codeEncode*(em: var HqcVec, m: openArray[byte], p: HqcParams,
     G: openArray[uint16]) {.role: {encryptor}, raises: [].} =
   ## em/m/p/G: the n1n2-bit codeword, the k message bytes, the parameter
@@ -43,7 +43,7 @@ proc codeEncode*(em: var HqcVec, m: openArray[byte], p: HqcParams,
   reedMullerEncode(em, tmp, p)
   hqcWipeBytes(tmp)
 
-## Reference: [HQC-20250822] concatenated decoding; two-stage decoding for `codeDecode`; pitfall: the Reed-Muller stage is allowed to be wrong about a few bytes, which is exactly what the Reed-Solomon stage is there for.
+## Reference: [HQC-20261012] concatenated decoding; two-stage decoding for `codeDecode`; pitfall: the Reed-Muller stage is allowed to be wrong about a few bytes, which is exactly what the Reed-Solomon stage is there for.
 proc codeDecode*(m: var openArray[byte], em: HqcVec, p: HqcParams)
     {.role: {decryptor}, raises: [].} =
   ## m/em/p: the k recovered message bytes, the noisy codeword, the

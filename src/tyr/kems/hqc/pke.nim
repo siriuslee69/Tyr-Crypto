@@ -39,7 +39,7 @@
 ## everything else uses. Truncating throws the surplus away so the two
 ## line up.
 ##
-## Reference: [HQC-20250822] HQC public-key encryption; ported from the
+## Reference: [HQC-20261012] HQC public-key encryption; ported from the
 ## reference implementation's `hqc.c` and `parsing.c`.
 
 import runePragmas
@@ -53,7 +53,7 @@ import ./vector
 
 include "pke_parse.nim"
 
-## Reference: [HQC-20250822] HQC.PKE key generation; keypair derivation for `pkeKeygen`; pitfall: `y` is sampled before `x` from the decryption stream, and reversing them breaks every stored key.
+## Reference: [HQC-20261012] HQC.PKE key generation; keypair derivation for `pkeKeygen`; pitfall: `y` is sampled before `x` from the decryption stream, and reversing them breaks every stored key.
 proc pkeKeygen*(ek: var openArray[byte], dk: var openArray[byte],
     seed: openArray[byte], p: HqcParams, W: var seq[uint64])
     {.role: {orchestrator}, raises: [ValueError].} =
@@ -103,5 +103,4 @@ proc pkeKeygen*(ek: var openArray[byte], dk: var openArray[byte],
   hqcWipeWords(x)
   hqcWipeWords(y)
 
-## Reference: [HQC-20250822] HQC.PKE encryption; ciphertext construction for `pkeEncrypt`; pitfall: r2, e and r1 come off the stream in that order, and swapping any two changes every ciphertext.
 include "pke_encdec.nim"

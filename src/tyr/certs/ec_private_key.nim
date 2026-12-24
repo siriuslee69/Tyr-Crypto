@@ -20,30 +20,33 @@
 ## in 1 .. n-1.
 
 import ./[der, der_write, oid, pem, pem_write]
-import ../helpers/[bigint, random]
+import ../helpers/[random, secure_memory]
 import ../signatures/ecdsa_p256
 import runePragmas
 
-proc p256RandomScalar*(): BigInt {.role: dataFetcher.} =
+proc p256RandomScalar*(): P256Scalar {.role: dataFetcher.} =
   ## -> a private scalar in 1 .. n-1, uniformly (rejection sampling).
   var
     b: seq[uint8] = @[]
-  result = bigZero()
-  while bigIsZero(result) or bigCmp(result, p256N) >= 0:
+    r: tuple[ok: bool, d: P256Scalar] = default(tuple[ok: bool, d: P256Scalar])
+  while not r.ok:
     b = cryptoRandomBytes(p256FieldBytes)
-    result = bigFromBytesBe(b)
+    r = p256ScalarFromBytes(b)
+    secureClearBytes(b)
+  result = r.d
+  secureClearBytes(r.d)
 
-proc encodeEcPrivateKeySec1*(d: BigInt): seq[byte] {.role: dataWriter.} =
+proc encodeEcPrivateKeySec1*(d: P256Scalar): seq[byte] {.role: dataWriter.} =
   ## d: a private scalar in 1 .. n-1 -> the SEC 1 `ECPrivateKey` bytes.
   var
     pub: P256AffinePoint = p256PublicFromScalar(d)
   result = derSequence([
     derSmallInteger(1),
-    derOctetString(bigToBytesBe(d, p256FieldBytes)),
+    derOctetString(d),
     derContext(0, true, derOid(oidPrime256v1)),
     derContext(1, true, derBitString(encodeUncompressedPoint(pub)))])
 
-proc encodeEcPrivateKeyPem*(d: BigInt): string {.role: dataWriter.} =
+proc encodeEcPrivateKeyPem*(d: P256Scalar): string {.role: dataWriter.} =
   ## d: a private scalar -> the PEM text of its SEC 1 form.
   result = encodePemBlock("EC PRIVATE KEY", encodeEcPrivateKeySec1(d))
 
@@ -71,7 +74,7 @@ proc parseEcPrivateKeySec1*(A: openArray[byte]): tuple[ok: bool,
   result.scalar = derContent(A, C.children[1])
   result.ok = true
 
-proc parseEcPrivateKeyPem*(s: string): tuple[ok: bool, d: BigInt, err: string] {.
+proc parseEcPrivateKeyPem*(s: string): tuple[ok: bool, d: P256Scalar, err: string] {.
     role: parser.} =
   ## s: the text of an `EC PRIVATE KEY` file (what `encodeEcPrivateKeyPem`
   ## writes) -> the P-256 private scalar; not ok when the block is missing,
@@ -79,7 +82,7 @@ proc parseEcPrivateKeyPem*(s: string): tuple[ok: bool, d: BigInt, err: string] {
   var
     p: PemReadResult = readPemBlock(s, "EC PRIVATE KEY")
     k: tuple[ok: bool, scalar: seq[byte], err: string] = (false, @[], "")
-  result = (false, bigZero(), "")
+    r: tuple[ok: bool, d: P256Scalar] = default(tuple[ok: bool, d: P256Scalar])
   if not p.ok:
     result.err = p.err
     return
@@ -90,9 +93,9 @@ proc parseEcPrivateKeyPem*(s: string): tuple[ok: bool, d: BigInt, err: string] {
   if k.scalar.len != p256FieldBytes:
     result.err = "the key is not a P-256 key (its scalar is not 32 bytes)"
     return
-  result.d = bigFromBytesBe(k.scalar)
-  if bigIsZero(result.d) or bigCmp(result.d, p256N) >= 0:
+  r = p256ScalarFromBytes(k.scalar)
+  secureClearBytes(k.scalar)
+  if not r.ok:
     result.err = "the key's scalar is outside 1 .. n-1"
-    result.d = bigZero()
     return
-  result.ok = true
+  result = (true, r.d, "")
