@@ -1,6 +1,8 @@
-Commit Message: docs: record re-run Otter SP 800-22 56-test results after Otter c33a54d fix
+Commit Message: submodules: pin otter_repo_evaluation to c33a54d (overlappingTemplateTest fix)
 
 ## 2026-12-24 Re-run Otter NIST SP 800-22 evaluation (after Otter `c33a54d`)
+
+- Pinned `submodules/otter_repo_evaluation` to `c33a54d` (pushed on `Otter-RepoEvaluation` `nightly`).
 
 - Re-ran `evaluation/statistics/stat_wide_primitives.nim` against fixed `Otter-RepoEvaluation`
   (`c33a54d`, compound Poisson / Hamano-Kanazawa `overlappingTemplateTest`).

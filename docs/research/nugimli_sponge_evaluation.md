@@ -56,7 +56,7 @@ Measured with `evaluation/statistics/stat_wide_primitives.nim` (`-d:release`, na
   Earlier runs hit a bug in `Otter-RepoEvaluation/src/protocols/evaluation/templates.nim` (`overlapProbabilities` used plain Poisson instead of SP 800-22 Rev. 1a's compound Poisson / Hamano-Kanazawa probabilities, causing `p = 0.0000` on every stream including `SHAKE256`). With Otter fixed (`c33a54d`), re-running all 12 one-megabit streams yields **7 dips across 672 sub-tests (`0.0104`, vs expected `0.0100` at `alpha = 0.01`)**:
   - `56/56`: `SHAKE256` (`min p = 0.0110`), `NuGimli-512` stream & 1-bit diff, `NuGimli-1024` XOF & stream, `NuGimli-2048` XOF & 1-bit diff.
   - `55/56`: `Gimli-384` XOF (`0.0082`), `Keccak-1600 c=1024` (`0.0094`), `NuGimli-512` XOF (`0.0017`), `NuGimli-1024` 1-bit diff (`0.0007`).
-  - `53/56`: `NuGimli-2048` stream (`0.0040`, `0.0045`, `0.0050` — three correlated long-ones-run tests on one realization).
+  - `53/56`: `NuGimli-2048` stream (`0.0040` and `0.0045` on two correlated long-ones-run tests, plus `0.0050` on `non_overlapping_m9_t15`).
 
 ### 3.2 Reduced-Round Statistical Saturation (131,072 bits, 11 core tests)
 
