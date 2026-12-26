@@ -30,3 +30,10 @@ An item that is done is removed here and named in PROGRESS.md.
   done when: repo-check.sh prints no TWINS.
   needs: nobody
   plan: pqclean_common.nim imports pq_rng.nim; the Frodo pairs become one generic routine each; unpackBits moves to helpers/common. Run the KAT tests of each family after its step.
+
+- [ ] Argon2 with SIMD is 5 to 10 times slower than without (2026-12-26).
+  why: argon2id 64 MiB, 3 passes, 1 lane: 868 ms with sse2, 438 ms with avx2, 80 ms with no tyrSimd switch at all. A program that builds with SIMD for its ciphers waits longer for every password, or people choose a cheaper cost.
+  start: time argon2idHash(password, salt, 3, 65536, 1, 32), built with -d:release and each value of tyrSimd
+  done when: no SIMD build is slower than the scalar one.
+  needs: nobody
+  plan: measure first; if the SIMD round cannot win, let Argon2 use the scalar round in every build. All builds give the same bytes, so the KATs stay as they are.
